@@ -43,7 +43,8 @@ For the music effects rustyglow measures what your speakers play. It never uses 
 | MSI, recent boards | Every LED on its own. The lights built into the board keep their saved colours |
 | ASUS Aura | Every LED on its own, experimental |
 | MSI older boards, Gigabyte | One colour per header, about 10 times a second, experimental |
-| ASRock, memory, Windows Dynamic Lighting | None. They keep their saved colours |
+| Memory | It runs its own closest effect in the same colours, and does not follow the music |
+| ASRock, Windows Dynamic Lighting | None. They keep their saved colours |
 
 ## Supported hardware
 
@@ -97,7 +98,7 @@ decides this and can change it. If an anti-cheat complains, use **Remove the dri
 
 - `%APPDATA%\rustyglow`: its settings.
 - Only if you install the driver: PawnIO, `C:\Program Files\rustyglow`, and a scheduled task `rustyglow-ram` with no
-  trigger. It runs when you save.
+  trigger. It runs for a moment when the memory's look changes.
 - Only if you turn on **Restore at sign-in**: an entry under `HKCU\...\CurrentVersion\Run`. It sets the lights once and exits.
   If you also chose to keep live effects playing, it goes on playing the last one.
 

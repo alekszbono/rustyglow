@@ -88,13 +88,12 @@ fn helper() -> Option<PathBuf> {
 }
 
 pub fn ram_setup() -> RamSetup {
-    let Some(installed) = sys::helper_dir().and_then(|d| std::fs::read(d.join(sys::HELPER)).ok()) else {
+    if !sys::helper_dir().is_some_and(|d| d.join(sys::HELPER).is_file()) {
         return RamSetup::Missing;
-    };
-    match helper().and_then(|p| std::fs::read(p).ok()) {
-        Some(ours) if ours != installed => RamSetup::Outdated,
-        _ => RamSetup::Ready,
     }
+    // it leaves a status when it is installed
+    let good = ram_status().is_some_and(|s| s.helper >= job::HELPER_REVISION);
+    if good { RamSetup::Ready } else { RamSetup::Outdated }
 }
 
 /// What the helper's exit code says.
@@ -144,8 +143,16 @@ pub fn ram_status() -> Option<Status> {
     serde_json::from_slice(&std::fs::read(job::status_path()?).ok()?).ok()
 }
 
-/// Hands the look to the helper through its scheduled task: no prompt. Returns the request's number.
-pub fn ram_send(setting: &Setting, save: bool) -> Result<u64, RamError> {
+/// One request at a time: there is one file for it, and an overwritten one would never be answered.
+static RAM: Mutex<()> = Mutex::new(());
+
+/// Hands the look to the helper through its scheduled task, without a prompt and without waiting for the answer.
+pub fn ram_send(setting: &Setting, save: bool) -> Result<(), RamError> {
+    let _turn = RAM.lock().unwrap_or_else(|p| p.into_inner());
+    request(setting, save).map(drop)
+}
+
+fn request(setting: &Setting, save: bool) -> Result<u64, RamError> {
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
     let json = serde_json::to_vec(&Request { id, setting: setting.clone(), save }).map_err(|_| RamError::BadRequest)?;
     let path = job::request_path().ok_or(RamError::BadRequest)?;
@@ -160,13 +167,14 @@ pub fn ram_send(setting: &Setting, save: bool) -> Result<u64, RamError> {
 
 pub fn ram_apply(setting: &Setting, save: bool) -> Status {
     let failed = |error| Status { error: Some(error), ..Status::default() };
-    let id = match ram_send(setting, save) {
+    let _turn = RAM.lock().unwrap_or_else(|p| p.into_inner());
+    let id = match request(setting, save) {
         Ok(id) => id,
         Err(e) => return failed(e),
     };
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(20));
         if let Some(s) = ram_status().filter(|s| s.id == id) {
             return s;
         }

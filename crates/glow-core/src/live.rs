@@ -336,6 +336,20 @@ pub fn led(look: &Setting, m: &Motion, i: usize, n: usize, t: f32, sound: &Sound
     scale(c, f32::from(look.brightness) / f32::from(MAX_BRIGHTNESS))
 }
 
+/// The controller's own effect that comes closest, for memory: its bus is too slow to draw on.
+pub fn closest(look: &Setting, m: &Motion) -> Setting {
+    let effect = match m.show {
+        Show::Fire | Show::Candle | Show::Stars => Effect::Fire,
+        Show::Storm => Effect::Lightning,
+        Show::Beat | Show::Party | Show::Wipe if look.uses_rainbow() => Effect::Ring,
+        Show::Spectrum | Show::Meter | Show::Flow | Show::Aurora | Show::Plasma | Show::Ocean | Show::Ripple if look.uses_rainbow() => Effect::Wave,
+        Show::Orbit | Show::Meteor | Show::Rain | Show::Scanner | Show::Chase | Show::BeatMeteor | Show::Flow | Show::Ripple => Effect::Meteor,
+        // memory's own wave only comes in rainbow colours
+        _ => Effect::Breathing,
+    };
+    Setting { effect, ..look.clone() }
+}
+
 /// The colours, brightness and speed of a live effect: a `Setting` whose own effect only says that it moves.
 pub fn paint(colors: &[Rgb], rainbow: bool, speed: u8) -> Setting {
     Setting { effect: Effect::Wave, colors: colors.to_vec(), brightness: MAX_BRIGHTNESS, speed, rainbow }
@@ -391,6 +405,17 @@ mod tests {
             assert!(led(&look, &m, 5, 30, 1., &Sound::default()).r < 60, "{show:?}");
             assert!(led(&look, &m, 5, 30, 1., &loud).r > 200, "{show:?}");
         }
+    }
+
+    #[test]
+    fn memory_never_shows_a_rainbow_nobody_chose() {
+        let own = paint(&[Rgb::new(9, 9, 9)], false, 1);
+        for show in Show::ALL {
+            let s = closest(&own, &Motion::new(show));
+            assert!(s.is_valid() && !matches!(s.effect, Effect::Wave | Effect::Ring | Effect::Off), "{show:?}");
+        }
+        let rainbow = paint(&[Rgb::new(9, 9, 9)], true, 1);
+        assert_eq!(closest(&rainbow, &Motion::new(Show::Flow)).effect, Effect::Wave);
     }
 
     #[test]

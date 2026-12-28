@@ -499,9 +499,9 @@ impl App {
                 "Tüm bağlantılardan geçen canlı efektler bu sırayı izler. Bağlantıları, fanlarının ve şeritlerinin kasadaki sırasına göre dizin. Biri ters yöne akıyorsa “Ters yön” seçeneğini açın.",
             )))
             .child(caption(l, t.t(
-                "Set the number of LEDs on each header's own page. Memory keeps its saved look.",
-                "A LED-ek számát az egyes csatlakozók saját oldalán állítsd be. A RAM a mentett színét tartja.",
-                "LED sayısını her bağlantının kendi sayfasında ayarlayın. Bellek kayıtlı görünümünü korur.",
+                "Set the number of LEDs on each header's own page. Memory runs its own closest effect.",
+                "A LED-ek számát az egyes csatlakozók saját oldalán állítsd be. A RAM a saját, leginkább hasonló effektjét futtatja.",
+                "LED sayısını her bağlantının kendi sayfasında ayarlayın. Bellek kendi en yakın efektini çalıştırır.",
             )))
             .when(rows.is_empty(), |d| {
                 d.child(caption(l, t.t("No light here can show a live effect.", "Itt egyik fény sem tud élő effektet mutatni.", "Buradaki hiçbir ışık canlı efekt gösteremez.")))

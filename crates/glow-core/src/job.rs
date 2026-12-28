@@ -10,6 +10,9 @@ use crate::model::Setting;
 use crate::sys;
 
 pub const TASK: &str = "rustyglow-ram";
+/// Goes up when the helper itself has to change. A window that needs a newer one asks for Windows' permission again;
+/// other new versions leave the installed helper as it is.
+pub const HELPER_REVISION: u32 = 1;
 /// The PawnIO that FACEIT stopped refusing; an older one is brought up to it.
 pub const PAWNIO_VERSION: [u32; 3] = [2, 2, 0];
 
@@ -25,6 +28,9 @@ pub struct Request {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
     pub id: u64,
+    /// The installed helper's [`HELPER_REVISION`]. Version 0.1.0 did not say it.
+    #[serde(default = "first_revision")]
+    pub helper: u32,
     pub error: Option<RamError>,
     pub sticks: Vec<StickInfo>,
 }
@@ -34,6 +40,10 @@ pub struct StickInfo {
     pub address: u8,
     pub firmware: String,
     pub leds: u8,
+}
+
+fn first_revision() -> u32 {
+    1
 }
 
 pub fn request_path() -> Option<PathBuf> {
@@ -54,6 +64,12 @@ pub fn parse_request(bytes: &[u8]) -> Result<Request, RamError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_helper_of_the_first_version_is_still_good() {
+        let said = r#"{"id":5,"error":null,"sticks":[{"address":113,"firmware":"AUDA0-E6K5-0101","leds":8}]}"#;
+        assert_eq!(serde_json::from_str::<Status>(said).unwrap().helper, HELPER_REVISION);
+    }
+
     use super::*;
     use crate::model::Rgb;
 

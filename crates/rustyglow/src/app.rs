@@ -87,6 +87,9 @@ pub struct App {
     ram_saved: Option<Setting>,
     /// The user changed the memory's look here. Without it, closing the window never writes to memory.
     ram_edited: bool,
+    /// What memory shows now, saved or not. `None`: nobody knows.
+    ram_lit: Option<Setting>,
+    ram_writing: bool,
 
     pub lamps: Vec<String>,
     windows: Setting,
@@ -201,6 +204,9 @@ impl App {
             ram: state.ram.clone().unwrap_or_default(),
             ram_saved: state.ram.clone(),
             ram_edited: false,
+            // a live effect that was playing left another look on it
+            ram_lit: state.ram.clone().filter(|_| state.playing.is_none()),
+            ram_writing: false,
             asking: !state.asked && !state.ram_on && hardware::ram_setup() == RamSetup::Missing,
             state,
             ram_info: hardware::ram_status().unwrap_or_default(),
@@ -527,6 +533,7 @@ impl App {
             Target::Ram => {
                 self.ram = s.clone();
                 self.ram_edited = true;
+                self.push_ram(window, cx);
             }
             Target::Windows => {
                 self.windows = s.clone();
@@ -543,6 +550,7 @@ impl App {
     /// Shows the look on the lights at once. The controller takes about 90 ms for a state, so while one is on its way
     /// the changes gather and only the latest goes next.
     fn push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.push_ram(window, cx);
         if self.writing {
             self.write_again = true;
             return;
@@ -563,6 +571,44 @@ impl App {
                 this.push(window, cx);
             }
         });
+    }
+
+    /// Memory follows what is set as well, about five times a second. Only saving writes to its flash.
+    fn push_ram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // a look that was never set here is not known, so there would be nothing to go back to after a live effect
+        let known = self.ram_edited || self.ram_saved.is_some();
+        if self.ram_writing || !known || !self.state.ram_on || self.ram_setup == RamSetup::Missing || self.other.is_some() {
+            return;
+        }
+        let want = self.ram_now();
+        if self.ram_lit.as_ref() == Some(&want) {
+            return;
+        }
+        self.ram_writing = true;
+        let sent = want.clone();
+        Self::slowly(window, cx, move || hardware::ram_apply(&want, false), move |this, status, window, cx| {
+            this.ram_writing = false;
+            match &status.error {
+                None => {
+                    this.ram_lit = Some(sent);
+                    this.ram_info = status;
+                    this.push_ram(window, cx);
+                }
+                Some(e) => {
+                    let text = this.lang.ram(e);
+                    this.fail(text);
+                }
+            }
+        });
+    }
+
+    /// What memory should show: its own look, or its closest effect to the live one.
+    fn ram_now(&self) -> Setting {
+        let playing = self.state.playing.filter(|_| self.player.is_some()).and_then(|id| self.state.panel.get(id));
+        match playing.and_then(|p| Some((p, p.motion.as_ref()?))) {
+            Some((p, m)) => live::closest(&p.look, m),
+            None => self.ram.clone(),
+        }
     }
 
     fn fail(&mut self, text: impl Into<String>) {
@@ -696,6 +742,7 @@ impl App {
                     None => {
                         this.ram_edited = this.ram_edited && sent.1.as_ref() != Some(&this.ram);
                         this.ram_saved = sent.1.clone();
+                        this.ram_lit = sent.1.clone();
                         this.state.ram = sent.1;
                         this.ram_info = status;
                     }
@@ -757,10 +804,18 @@ impl App {
         {
             self.state.lights = Some(l);
         }
-        if self.ram_edited && self.ram_changed() && self.other.is_none() && hardware::ram_send(&self.ram, true).is_ok() {
-            self.state.ram = Some(self.ram.clone());
-        }
         let go_on = playing && self.state.keep_playing;
+        if self.ram_edited && self.ram_changed() && self.other.is_none() {
+            if hardware::ram_send(&self.ram, true).is_ok() {
+                self.state.ram = Some(self.ram.clone());
+            }
+        } else if let Some(r) = self.ram_saved.as_ref().filter(|r| !go_on && (self.ram_writing || self.ram_lit.as_ref() != Some(*r)))
+            && self.state.ram_on
+            && self.ram_setup != RamSetup::Missing
+            && self.other.is_none()
+        {
+            let _ = hardware::ram_send(r, false);
+        }
         if !go_on {
             self.state.playing = None;
         }
@@ -864,6 +919,7 @@ impl App {
                 None => self.player = Some(Player::start(self.hw.clone(), score)),
             }
         }
+        self.push_ram(window, cx);
         self.keep(cx);
     }
 

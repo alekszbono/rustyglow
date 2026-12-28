@@ -526,7 +526,7 @@ impl App {
                     .child(
                         h_flex()
                             .justify_between()
-                            .child(caption(l, t.t("Memory changes when you save.", "A RAM mentéskor változik.", "Bellek, kaydettiğinizde değişir.")))
+                            .child(caption(l, t.t("Memory follows at once. Saving keeps the look without power.", "A RAM azonnal követi a beállítást. Mentés után áram nélkül is megőrzi.", "Bellek hemen değişir. Kaydedince görünüm elektriksiz de kalır.")))
                             .child(
                                 Button::new("remove-ram")
                                     .ghost()

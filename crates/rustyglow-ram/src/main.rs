@@ -91,7 +91,7 @@ fn report(id: u64, result: Result<Vec<ene::Stick>, RamError>) {
         Err(e) => (Vec::new(), Some(e)),
     };
     let sticks = sticks.into_iter().map(|s| StickInfo { address: s.addr.get(), firmware: s.name, leds: s.leds }).collect();
-    if let (Some(path), Ok(json)) = (job::status_path(), serde_json::to_vec(&Status { id, error, sticks })) {
+    if let (Some(path), Ok(json)) = (job::status_path(), serde_json::to_vec(&Status { id, helper: job::HELPER_REVISION, error, sticks })) {
         let _ = store::write_whole(&path, &json);
     }
 }
