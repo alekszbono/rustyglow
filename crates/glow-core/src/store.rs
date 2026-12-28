@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::lights::Lights;
+use crate::matching::Match;
 use crate::model::{Rgb, Setting};
 use crate::presets::Panel;
 
@@ -32,6 +33,9 @@ pub struct State {
     /// The user turned memory lighting on (the driver and the helper are installed).
     pub ram_on: bool,
     pub ram: Option<Setting>,
+    /// How memory's colours are matched to the other lights, and how they were when `ram` was saved in it.
+    pub ram_match: Match,
+    pub ram_saved_match: Match,
     /// Put the saved look back at sign-in, for hardware that forgets it without power.
     pub restore: bool,
     /// The motherboard's lights as last saved: for `restore`, and for controllers that cannot be read.

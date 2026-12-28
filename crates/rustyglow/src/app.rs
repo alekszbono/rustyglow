@@ -10,6 +10,7 @@ use glow_core::hid::{self, HidError};
 use glow_core::job::Status;
 use glow_core::lights::{Kind, LightId, Lights, Maker, Part};
 use glow_core::live::{self, Motion, Place};
+use glow_core::matching::Match;
 use glow_core::model::{Effect, MAX_COLORS, Rgb, Setting};
 use glow_core::presets::{Group, Preset, Ready};
 use glow_core::sound::Sound;
@@ -42,6 +43,8 @@ pub enum Knob {
     Saturation,
     /// One of HyperGlass' five values.
     Glass(usize),
+    /// Red, green or blue of the patch that is being matched.
+    Tune(usize),
 }
 
 /// The parts of the Custom Panel's page.
@@ -90,6 +93,8 @@ pub struct App {
     /// What memory shows now, saved or not. `None`: nobody knows.
     ram_lit: Option<Setting>,
     ram_writing: bool,
+    /// The patch all lights show while memory's colours are matched to the others.
+    pub tuning: Option<usize>,
 
     pub lamps: Vec<String>,
     windows: Setting,
@@ -205,8 +210,9 @@ impl App {
             ram_saved: state.ram.clone(),
             ram_edited: false,
             // a live effect that was playing left another look on it
-            ram_lit: state.ram.clone().filter(|_| state.playing.is_none()),
+            ram_lit: state.ram.as_ref().filter(|_| state.playing.is_none()).map(|r| state.ram_saved_match.look(r)),
             ram_writing: false,
+            tuning: None,
             asking: !state.asked && !state.ram_on && hardware::ram_setup() == RamSetup::Missing,
             state,
             ram_info: hardware::ram_status().unwrap_or_default(),
@@ -502,6 +508,7 @@ impl App {
     }
 
     pub fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Setting)) {
+        self.tune(None, window, cx);
         let mut s = self.setting();
         change(&mut s);
         self.notice = None;
@@ -560,6 +567,15 @@ impl App {
             // shown when the effect ends
             return self.pass_on();
         }
+        // a look nobody knows could not be put back
+        let lights = match self.tuning.filter(|_| lights.iter().all(|(_, l)| l.known)) {
+            Some(i) => {
+                let mut all = lights;
+                all.set_all(&Match::patch(i));
+                all
+            }
+            None => lights,
+        };
         self.writing = true;
         let hw = self.hw.clone();
         Self::slowly(window, cx, move || hw.write(&lights, false), |this, r, window, cx| {
@@ -580,7 +596,7 @@ impl App {
         if self.ram_writing || !known || !self.state.ram_on || self.ram_setup == RamSetup::Missing || self.other.is_some() {
             return;
         }
-        let want = self.ram_now();
+        let want = self.state.ram_match.look(&self.ram_now());
         if self.ram_lit.as_ref() == Some(&want) {
             return;
         }
@@ -604,6 +620,9 @@ impl App {
 
     /// What memory should show: its own look, or its closest effect to the live one.
     fn ram_now(&self) -> Setting {
+        if let Some(i) = self.tuning {
+            return Match::patch(i);
+        }
         let playing = self.state.playing.filter(|_| self.player.is_some()).and_then(|id| self.state.panel.get(id));
         match playing.and_then(|p| Some((p, p.motion.as_ref()?))) {
             Some((p, m)) => live::closest(&p.look, m),
@@ -616,6 +635,7 @@ impl App {
     }
 
     pub fn choose(&mut self, t: Target, window: &mut Window, cx: &mut Context<Self>) {
+        self.tune(None, window, cx);
         self.target = t;
         self.settings = false;
         self.deleting = None;
@@ -677,6 +697,13 @@ impl App {
                 g[i] = (value * 100.).round() as u8;
                 return self.set_view(window, cx, |v| v.glass = Some(g));
             }
+            Knob::Tune(i) => {
+                let Some(patch) = self.tuning else { return };
+                self.state.ram_match.row_mut(patch)[i] = (value * 255.).round() as u8;
+                self.ram_edited = true;
+                self.push_ram(window, cx);
+                return self.keep(cx);
+            }
         }
         let (h, s, v) = self.hsv;
         // brightness has a control of its own, so a colour is picked at its full strength
@@ -710,7 +737,33 @@ impl App {
     }
 
     fn ram_changed(&self) -> bool {
-        self.state.ram_on && self.ram_setup != RamSetup::Missing && self.ram_saved.as_ref() != Some(&self.ram)
+        self.state.ram_on && self.ram_setup != RamSetup::Missing
+            && (self.ram_saved.as_ref() != Some(&self.ram) || self.state.ram_match != self.state.ram_saved_match)
+    }
+
+    /// Whether there is a look to go back to after matching.
+    pub fn can_tune(&self) -> bool {
+        self.ram_edited || self.ram_saved.is_some()
+    }
+
+    /// Shows a patch on all lights to compare them, or ends that.
+    pub fn tune(&mut self, patch: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tuning == patch {
+            return;
+        }
+        if patch.is_some() {
+            self.stop_playing(window, cx);
+        }
+        self.tuning = patch;
+        self.push(window, cx);
+        cx.notify();
+    }
+
+    pub fn reset_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.ram_match = Match::default();
+        self.ram_edited = true;
+        self.push_ram(window, cx);
+        self.keep(cx);
     }
 
     pub fn changed(&self) -> bool {
@@ -718,14 +771,16 @@ impl App {
     }
 
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tune(None, window, cx);
         self.busy = true;
         self.notice = None;
         let hw = self.hw.clone();
         let lights = self.lights.clone().filter(|_| self.board_changed());
         let ram = self.ram_changed().then(|| self.ram.clone());
+        let matched = self.state.ram_match;
         let sent = (lights.clone(), ram.clone());
         let work = move || {
-            (lights.map(|l| hw.write(&l, true)), ram.map(|r| hardware::ram_apply(&r, true)))
+            (lights.map(|l| hw.write(&l, true)), ram.map(|r| hardware::ram_apply(&matched.look(&r), true)))
         };
         Self::slowly(window, cx, work, move |this, (board, ram), _, _| {
             this.busy = false;
@@ -740,9 +795,10 @@ impl App {
             if let Some(status) = ram {
                 match &status.error {
                     None => {
-                        this.ram_edited = this.ram_edited && sent.1.as_ref() != Some(&this.ram);
+                        this.ram_edited = this.ram_edited && (sent.1.as_ref() != Some(&this.ram) || this.state.ram_match != matched);
+                        this.state.ram_saved_match = matched;
                         this.ram_saved = sent.1.clone();
-                        this.ram_lit = sent.1.clone();
+                        this.ram_lit = sent.1.as_ref().map(|r| matched.look(r));
                         this.state.ram = sent.1;
                         this.ram_info = status;
                     }
@@ -778,8 +834,10 @@ impl App {
         let lost = matches!((&self.lights, &self.saved), (Some(now), Some(then))
             if now.iter().zip(then.iter()).any(|((_, n), (_, t))| n.known && !t.known));
         self.lights = self.saved.clone();
+        self.tuning = None;
         if let Some(r) = &self.ram_saved {
             self.ram = r.clone();
+            self.state.ram_match = self.state.ram_saved_match;
         }
         self.ram_edited = false;
         self.drafts.clear();
@@ -796,9 +854,10 @@ impl App {
     /// under it comes back, or a player without a window takes over.
     fn keep_on_close(&mut self) {
         let playing = self.player.take().is_some();
+        let tuning = self.tuning.take().is_some();
         let changed = self.board_changed();
         if let Some(l) = if playing { self.at_rest() } else { self.lights.clone() }
-            && (playing || changed)
+            && (playing || tuning || changed)
             && self.hw.write(&l, changed).is_ok()
             && changed
         {
@@ -806,15 +865,18 @@ impl App {
         }
         let go_on = playing && self.state.keep_playing;
         if self.ram_edited && self.ram_changed() && self.other.is_none() {
-            if hardware::ram_send(&self.ram, true).is_ok() {
+            if hardware::ram_send(&self.state.ram_match.look(&self.ram), true).is_ok() {
                 self.state.ram = Some(self.ram.clone());
+                self.state.ram_saved_match = self.state.ram_match;
             }
-        } else if let Some(r) = self.ram_saved.as_ref().filter(|r| !go_on && (self.ram_writing || self.ram_lit.as_ref() != Some(*r)))
+        } else if let Some(r) = self.ram_saved.as_ref().map(|r| self.state.ram_saved_match.look(r))
+            && !go_on
+            && (self.ram_writing || self.ram_lit.as_ref() != Some(&r))
             && self.state.ram_on
             && self.ram_setup != RamSetup::Missing
             && self.other.is_none()
         {
-            let _ = hardware::ram_send(r, false);
+            let _ = hardware::ram_send(&r, false);
         }
         if !go_on {
             self.state.playing = None;

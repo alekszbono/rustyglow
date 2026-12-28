@@ -2,6 +2,7 @@
 
 use glow_core::lights::Kind;
 use glow_core::live::{self, Motion};
+use glow_core::matching::Match;
 use glow_core::model::{Effect, MAX_BRIGHTNESS, MAX_SPEED, Rgb, Setting};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
@@ -161,7 +162,8 @@ impl App {
             .gap_3()
             .child(Icon::new(IconName::Settings).small())
             .child(div().text_sm().child(t.t("Settings", "Beállítások", "Ayarlar")))
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.tune(None, window, cx);
                 this.settings = !this.settings;
                 cx.notify();
             }));
@@ -252,17 +254,20 @@ impl App {
             Knob::Hue => (0..=6).map(|i| preview::hsv(i as f32 * 60., 1., 1.)).collect(),
             Knob::Saturation => vec![Rgb::new(255, 255, 255), preview::hsv(h, 1., 1.)],
             Knob::Glass(_) => vec![plain, accent],
+            Knob::Tune(i) => vec![Rgb::default(), Match::PATCHES[i]],
         };
         let n = stops.len() - 1;
         let handle = match knob {
             Knob::Hue => preview::hsv(h, 1., 1.),
             Knob::Saturation => preview::hsv(h, s, 1.),
             Knob::Glass(_) => preview::mix(plain, accent, at.clamp(0., 1.)),
+            Knob::Tune(i) => preview::scale(Match::PATCHES[i], at),
         };
         let id = match knob {
             Knob::Hue => 0,
             Knob::Saturation => 1,
             Knob::Glass(i) => 2 + i,
+            Knob::Tune(i) => 7 + i,
         };
         let ring = self.look.accent.opacity(0.7);
         div()
@@ -539,6 +544,64 @@ impl App {
             })
     }
 
+    /// Memory's LEDs beside the others': the same patch on all of them, and what memory is sent for it.
+    fn match_pane(&self, cx: &Context<Self>) -> impl IntoElement {
+        let (l, t) = (&self.look, self.lang);
+        let names = [t.t("Red", "Piros", "Kırmızı"), t.t("Green", "Zöld", "Yeşil"), t.t("Blue", "Kék", "Mavi"), t.t("White", "Fehér", "Beyaz")];
+        let patches = names.into_iter().enumerate().map(|(i, name)| {
+            let c = paint(Match::PATCHES[i]);
+            capsule(("patch", i), l, self.tuning == Some(i), l.accent)
+                .px_3()
+                .py_1()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().size(px(9.)).rounded_full().bg(c))
+                .child(div().text_sm().child(name))
+                .on_click(cx.listener(move |this, _, window, cx| this.tune(Some(i), window, cx)))
+        });
+        pane(l)
+            .flex_none()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t.t("Match memory to the other lights", "A RAM színének igazítása a többi fényhez", "Belleği diğer ışıklara eşle")))
+            .child(caption(l, t.t(
+                "Different LEDs show the same colour in different tones. Choose a colour: all lights show it. Move the sliders until memory looks the same. White comes last.",
+                "A különböző LED-ek ugyanazt a színt más tónusban mutatják. Válassz egy színt: minden fény azt mutatja. Húzd a csúszkákat, amíg a RAM ugyanolyan nem lesz. A fehér legyen az utolsó.",
+                "Farklı LED'ler aynı rengi farklı tonda gösterir. Bir renk seçin: tüm ışıklar onu gösterir. Bellek aynı görünene kadar kaydırıcıları oynatın. Beyazı en sona bırakın.",
+            )))
+            .child(h_flex().flex_wrap().gap_1().children(patches).child(div().flex_1()).when(self.state.ram_match != Match::default(), |d| {
+                d.child(
+                    Button::new("reset-match")
+                        .ghost()
+                        .small()
+                        .label(t.t("Reset", "Alaphelyzet", "Sıfırla"))
+                        .on_click(cx.listener(|this, _, window, cx| this.reset_match(window, cx))),
+                )
+            }))
+            .when_some(self.tuning, |d, patch| {
+                let row = self.state.ram_match.row(patch);
+                d.children((0..3).map(|i| {
+                    h_flex()
+                        .gap_3()
+                        .child(caption(l, names[i]).w(px(64.)).flex_none())
+                        .child(div().flex_1().child(self.track(Knob::Tune(i), f32::from(row[i]) / 255., cx)))
+                        .child(caption(l, row[i].to_string()).w(px(28.)).flex_none())
+                }))
+                .child(
+                    h_flex().justify_end().child(
+                        Button::new("match-done")
+                            .primary()
+                            .small()
+                            .label(t.t("Done", "Kész", "Tamam"))
+                            .on_click(cx.listener(|this, _, window, cx| this.tune(None, window, cx))),
+                    ),
+                )
+            })
+    }
+
     /// The first start's notice: what will be installed, before anything is.
     fn question(&self, cx: &Context<Self>) -> impl IntoElement {
         let (l, t) = (&self.look, self.lang);
@@ -694,6 +757,7 @@ impl Render for App {
                     .when(custom && self.tab == Tab::Edit && self.preset().is_none(), |d| d.child(self.no_preset()))
                     .when(usable, |d| d.child(self.strip(&s)))
                     .when(self.target == Target::Ram && !self.settings, |d| d.child(self.ram_pane(cx)))
+                    .when(self.target == Target::Ram && usable && self.can_tune(), |d| d.child(self.match_pane(cx)))
                     .when_some(self.preset().filter(|_| custom && usable), |d, p| d.child(self.preset_bar(p, cx)).child(self.shows_pane(p, cx)))
                     .when(usable, |d| {
                         d.when(!custom, |d| d.child(self.effects_pane(&s, cx))).when(s.effect != Effect::Off, |d| {

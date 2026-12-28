@@ -199,7 +199,7 @@ pub fn restore(state_path: &Path) {
         }
     }
     if let Some(ram) = state.ram.filter(|_| state.ram_on) {
-        let _ = ram_send(&ram, false);
+        let _ = ram_send(&state.ram_match.look(&ram), false);
     }
     if state.keep_playing {
         crate::player::run(state_path);

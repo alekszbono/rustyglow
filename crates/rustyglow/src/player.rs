@@ -201,11 +201,11 @@ pub fn run(state_path: &Path) {
         // a look that was never set here is not known, so memory could not go back to it
         let ram = state.ram.as_ref().filter(|_| state.ram_on);
         if ram.is_some() {
-            let _ = crate::hardware::ram_send(&live::closest(&preset.look, preset.motion.as_ref().expect("checked above")), false);
+            let _ = crate::hardware::ram_send(&state.ram_match.look(&live::closest(&preset.look, preset.motion.as_ref().expect("checked above"))), false);
         }
         play(&hw, &shared, || asked(0));
         if let Some(ram) = ram {
-            crate::hardware::ram_apply(ram, false);
+            crate::hardware::ram_apply(&state.ram_match.look(ram), false);
         }
         let _ = hw.write(&rest, false);
     }

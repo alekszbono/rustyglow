@@ -12,6 +12,7 @@ pub mod gigabyte;
 pub mod hid;
 pub mod job;
 pub mod lights;
+pub mod matching;
 pub mod model;
 pub mod msi;
 pub mod msi_older;

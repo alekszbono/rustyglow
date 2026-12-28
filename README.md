@@ -79,6 +79,12 @@ ASUS and Gigabyte controllers cannot report their current look. Until you change
 cannot bring back a look it never saw. ASRock boards and older Gigabyte firmware may forget their colours without power. Turn on
 **Restore at sign-in** for those.
 
+## Matching colours
+
+LEDs of different makes show the same colour in different tones. On the Memory page, **Match memory to the other lights** puts
+the same red, green, blue and white on everything. Move the sliders until your memory looks like the rest, and rustyglow mixes
+every other colour from that. The controllers' own rainbow colours cannot be matched.
+
 ## Memory and safety
 
 A wrong write on the memory bus can damage a module, so the program that does it is kept separate and small
