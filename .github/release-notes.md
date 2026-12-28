@@ -1,4 +1,6 @@
-Download `rustyglow-0.2.1-x64.zip`, unpack it and start `rustyglow.exe`.
+Download `rustyglow-0.2.1-x64.zip`, unpack it and start `rustyglow.exe`. Keep `rustyglow-ram.exe` beside it.
+
+New since 0.1.0:
 
 - Custom Panel: turn it on in Settings, tick presets in the searchable library, and use them with one click. The + button saves what is set now. Presets can be renamed, changed and put in order.
 - 22 live effects that rustyglow draws itself, such as music, meteors and light running round the case. They need rustyglow running. When you close it, the saved colours come back, unless you choose to keep it playing.
