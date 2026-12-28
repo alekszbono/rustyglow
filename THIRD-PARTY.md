@@ -17,5 +17,7 @@ a0f7d066e7efda28c0e754c1f52dbd8dc280d388ba8575b514a80cb67490530c  SmbusI801.bin
 
 The Rust crates are listed with their versions in `Cargo.lock`.
 
-[OpenRGB](https://openrgb.org) (GPL-2.0-or-later) was read to learn how the controllers are addressed. None of its code is
-used here.
+[OpenRGB](https://openrgb.org) (GPL-2.0-or-later) was read to learn how the controllers are addressed. The effect lists of
+OpenRGB's effects plugin, [WLED](https://github.com/wled/WLED), [LedFx](https://github.com/LedFx/LedFx),
+[ckb-next](https://github.com/ckb-next/ckb-next), [Artemis](https://github.com/Artemis-RGB/Artemis) and wave gave ideas for the
+live effects. None of their code is used here.

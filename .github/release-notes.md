@@ -1,6 +1,8 @@
-First public version. Download `rustyglow-0.1.0-x64.zip`, unpack it and start `rustyglow.exe`.
+Download `rustyglow-0.2.0-x64.zip`, unpack it and start `rustyglow.exe`.
 
-- Finds MSI, ASUS, Gigabyte and ASRock USB lighting controllers by itself. Only recent MSI boards have been tested on real hardware. The rest is experimental; see the table in the README.
-- Saves the colours in the hardware where the controller allows it.
-- On the first start it offers to install PawnIO 2.2.0, a signed, open-source kernel driver. Only memory lighting needs it, and you can skip it.
+- Custom Panel: turn it on in Settings, tick presets in the searchable library, and use them with one click. The + button saves what is set now. Presets can be renamed, changed and put in order.
+- 22 live effects that rustyglow draws itself, such as music, meteors and light running round the case. They need rustyglow running. When you close it, the saved colours come back, unless you choose to keep it playing.
+- Settings for theme, accent colour, window material, glass, text size and corners. Until you change one, it follows rustyfiles.
+- Turkish, next to English and Hungarian.
+- Live effects have been run on a recent MSI board. ASUS, Gigabyte and older MSI boards are experimental here too, and ASRock boards and memory do not take part.
 - The programs are not code-signed, so SmartScreen may warn about them. The zip's SHA-256 is attached.

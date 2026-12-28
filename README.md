@@ -6,9 +6,9 @@ the lights.
 
 ![The rustyglow window](assets/screenshot.png)
 
-When you close the window, nothing keeps running: there is no service, tray icon or updater. rustyglow runs on its own or as a
-[rustyfiles](https://github.com/gelenmedya/rustyfiles) add-on, where it takes over the file manager's glass, colours, font and
-language. The window is in English and Hungarian.
+When you close the window, nothing keeps running unless you ask for it: there is no service, tray icon or updater. rustyglow
+runs on its own or as a [rustyfiles](https://github.com/gelenmedya/rustyfiles) add-on, where it takes over the file manager's
+glass, colours, font and language. You can change all of these in Settings. The window is in English, Hungarian and Turkish.
 
 ## Install
 
@@ -19,6 +19,31 @@ Download the zip from [Releases](https://github.com/alekszbono/rustyglow/release
 a kernel driver. [PawnIO](https://pawnio.eu) is open source, signed, and only runs modules signed by its author. Windows asks
 for permission before anything is installed. You can skip it: the motherboard's lights need no driver and no administrator
 rights.
+
+## Custom Panel and live effects
+
+Turn on **Show the Custom Panel** in Settings. It appears in the left column, above the lights or below them, as a list or as
+tiles, under a name you choose.
+
+- The library has 36 presets. Search for one and tick it, and it is on the panel. Nothing is ticked at first.
+- **+** saves what is set now as a preset, including headers that look different from the rest. One click brings it back. Double-click
+  its name to rename it, or change its effect, colours and speed on its page.
+- **Lights in the case** sets the order of the headers, so an effect that runs from one to the next goes round the case the
+  right way.
+
+Presets marked as running in the hardware stay after you close rustyglow. The others are live effects that rustyglow draws
+itself, about 30 times a second: 6 follow the music, 8 move along the lights and 8 are calm ones such as northern lights or a
+candle. When you close the window, the saved colours come back. **Keep playing after the window is closed** in Settings leaves
+a copy of rustyglow running without a window instead.
+
+For the music effects rustyglow measures what your speakers play. It never uses the microphone, and it stores no sound.
+
+| Controller | Live effects |
+|---|---|
+| MSI, recent boards | Every LED on its own. The lights built into the board keep their saved colours |
+| ASUS Aura | Every LED on its own, experimental |
+| MSI older boards, Gigabyte | One colour per header, about 10 times a second, experimental |
+| ASRock, memory, Windows Dynamic Lighting | None. They keep their saved colours |
 
 ## Supported hardware
 
@@ -74,6 +99,7 @@ decides this and can change it. If an anti-cheat complains, use **Remove the dri
 - Only if you install the driver: PawnIO, `C:\Program Files\rustyglow`, and a scheduled task `rustyglow-ram` with no
   trigger. It runs when you save.
 - Only if you turn on **Restore at sign-in**: an entry under `HKCU\...\CurrentVersion\Run`. It sets the lights once and exits.
+  If you also chose to keep live effects playing, it goes on playing the last one.
 
 `rustyglow.exe --uninstall` removes the task, the helper, the sign-in entry, its settings and, if rustyglow installed it,
 PawnIO. rustyfiles runs this when you remove the add-on. The program never uses the network.

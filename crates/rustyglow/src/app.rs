@@ -1,6 +1,6 @@
 //! The window's state and what its controls do. How it looks is `view.rs`.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -9,20 +9,26 @@ use std::time::{Duration, Instant, SystemTime};
 use glow_core::hid::{self, HidError};
 use glow_core::job::Status;
 use glow_core::lights::{Kind, LightId, Lights, Maker, Part};
-use glow_core::model::{Effect, Rgb, Setting};
-use glow_core::store::State;
-use glow_core::{board, sys};
+use glow_core::live::{self, Motion, Place};
+use glow_core::model::{Effect, MAX_COLORS, Rgb, Setting};
+use glow_core::presets::{Group, Preset, Ready};
+use glow_core::sound::Sound;
+use glow_core::store::{State, View};
+use glow_core::{board, preview, sys};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use crate::glass::{Glass, Poll};
 use crate::hardware::{self, Hardware, Outcome, RamSetup};
 use crate::look::{self, Look, Material};
+use crate::player::{self, Player, Score};
 use crate::text::Lang;
-use crate::{preview, signin, winlight};
+use crate::{signin, winlight};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
+    /// The Custom Panel's page.
+    Custom,
     All,
     Light(LightId),
     Ram,
@@ -30,10 +36,20 @@ pub enum Target {
     Windows,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Knob {
     Hue,
     Saturation,
+    /// One of HyperGlass' five values.
+    Glass(usize),
+}
+
+/// The parts of the Custom Panel's page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Edit,
+    Library,
+    Places,
 }
 
 pub struct Notice {
@@ -90,7 +106,27 @@ pub struct App {
     pub hsv: (f32, f32, f32),
     pub hex: Entity<InputState>,
     pub drag: Option<Knob>,
-    pub tracks: [Rc<Cell<Bounds<Pixels>>>; 2],
+    pub tracks: RefCell<HashMap<Knob, Rc<Cell<Bounds<Pixels>>>>>,
+
+    /// The settings page is open instead of the lights.
+    pub settings: bool,
+    pub tab: Tab,
+    /// The preset on the Custom Panel's page.
+    pub selected: Option<u64>,
+    pub renaming: Option<u64>,
+    /// Asked to delete this one; the next click does it.
+    pub deleting: Option<u64>,
+    pub panel_scroll: ScrollHandle,
+    /// `None`: all groups.
+    pub group: Option<Group>,
+    pub rename: Entity<InputState>,
+    pub find: Entity<InputState>,
+    pub title: Entity<InputState>,
+    pub accent: Entity<InputState>,
+    /// The live effect that plays. Its preset is `state.playing`.
+    pub player: Option<Player>,
+    /// Something in `state` changed that is not on the disk yet.
+    unstored: bool,
     pub born: Instant,
     _subs: Vec<Subscription>,
 }
@@ -104,7 +140,28 @@ impl App {
         cx: &mut Context<Self>,
     ) -> App {
         let hex = cx.new(|cx| InputState::new(window, cx));
+        let [rename, find, title, accent] = std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
         let subs = vec![
+            cx.subscribe_in(&rename, window, |this, _, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    this.end_rename(cx);
+                }
+            }),
+            cx.subscribe_in(&find, window, |_, _, _: &InputEvent, _, cx| cx.notify()),
+            cx.subscribe_in(&title, window, |this, input, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::Change) && input.focus_handle(cx).is_focused(window) {
+                    this.state.panel.name = input.read(cx).value().trim().chars().take(40).collect();
+                    this.keep(cx);
+                }
+            }),
+            cx.subscribe_in(&accent, window, |this, input, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::Change)
+                    && input.focus_handle(cx).is_focused(window)
+                    && let Some(c) = Rgb::parse(&input.read(cx).value())
+                {
+                    this.set_view(window, cx, |v| v.accent = Some(c));
+                }
+            }),
             cx.subscribe_in(&hex, window, |this, hex, e: &InputEvent, window, cx| match e {
                 InputEvent::Change if hex.focus_handle(cx).is_focused(window) => {
                     if let Some(c) = Rgb::parse(&hex.read(cx).value()) {
@@ -132,7 +189,7 @@ impl App {
             glass: Glass::default(),
             glass_wanted: None,
             lang_arg,
-            lang: Lang { hu: false },
+            lang: Lang::En,
             hw: Hardware::default(),
             lights: None,
             saved: None,
@@ -160,9 +217,24 @@ impl App {
             hex,
             drag: None,
             tracks: Default::default(),
+            settings: false,
+            tab: Tab::Edit,
+            selected: None,
+            renaming: None,
+            deleting: None,
+            panel_scroll: ScrollHandle::new(),
+            group: None,
+            rename,
+            find,
+            title,
+            accent,
+            player: None,
+            unstored: false,
             born: Instant::now(),
             _subs: subs,
         };
+        let name = app.state.panel.name.clone();
+        app.title.update(cx, |i, cx| i.set_value(name, window, cx));
         app.read_look(window, cx);
         app.load(window, cx);
         app.watch(window, cx);
@@ -204,9 +276,16 @@ impl App {
                 Some("dark" | "black") => true,
                 _ => system,
             })
-        });
+        }).with(&self.state.view);
         let code = self.state.lang.clone().or_else(|| self.lang_arg.clone()).or_else(|| self.base.language.clone());
-        self.lang = Lang::of(code.as_deref().unwrap_or("en"));
+        self.lang = Lang::of(&code.or_else(Lang::of_system).unwrap_or_default());
+        let (find, title) = (self.lang.t("Search presets", "Preset keresése", "Ön ayar ara"), self.panel_word());
+        self.find.update(cx, |i, cx| i.set_placeholder(find, window, cx));
+        self.title.update(cx, |i, cx| i.set_placeholder(title, window, cx));
+        if !self.accent.focus_handle(cx).is_focused(window) {
+            let c = self.state.view.accent.unwrap_or_else(|| look::plain_rgb(self.base.accent));
+            self.accent.update(cx, |i, cx| i.set_value(c.hex(), window, cx));
+        }
 
         let want = self.base.material == Material::Glass;
         if want {
@@ -269,12 +348,17 @@ impl App {
             let mut last = Instant::now();
             loop {
                 let Ok(moving) = this.update_in(cx, |this, window, cx| {
-                    let moving = window.is_window_active() && this.setting().effect.moves();
+                    let panel = this.state.panel.on && !this.state.panel.still && this.state.panel.presets.iter().any(|p| p.shown);
+                    let library = this.target == Target::Custom && !this.settings;
+                    let moving = window.is_window_active() && (panel || library || (!this.settings && this.setting().effect.moves()));
                     if moving {
                         cx.notify();
                     }
                     if last.elapsed() > Duration::from_secs(1) {
                         last = Instant::now();
+                        if this.unstored {
+                            this.store();
+                        }
                         this.look_path = this.look_path.take().or_else(look::path);
                         if look::stamp(&this.look_path) != this.look_stamp {
                             this.read_look(window, cx);
@@ -303,6 +387,10 @@ impl App {
     // ---- what the controls change ----
 
     pub fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.player.is_some() && self.lights.is_some() {
+            // the controller would tell of the effect, not of the look under it
+            return;
+        }
         self.busy = true;
         let hw = self.hw.clone();
         Self::slowly(window, cx, move || (hw.read(), hid::dynamic_lighting()), |this, (read, lamps), window, cx| {
@@ -326,6 +414,12 @@ impl App {
                 }
             }
             this.drafts.clear();
+            match this.state.playing.filter(|id| this.state.keep_playing && this.state.panel.get(*id).is_some()) {
+                Some(id) => this.play(id, window, cx),
+                // ended the hard way in the middle of an effect: the look under it comes back now
+                None if this.state.playing.take().is_some() => this.push(window, cx),
+                None => {}
+            }
             this.show_color(window, cx);
         });
     }
@@ -339,6 +433,7 @@ impl App {
             return s.clone();
         }
         match (t, &self.lights) {
+            (Target::Custom, _) => self.preset().map(|p| p.look.clone()).unwrap_or_default(),
             (Target::Ram, _) => self.ram.clone(),
             (Target::Windows, _) => self.windows.clone(),
             (Target::All, Some(l)) => l.main().and_then(|id| l.get(id)).map(|l| l.setting.clone()).unwrap_or_default(),
@@ -352,6 +447,7 @@ impl App {
         let l = self.lights.as_ref()?;
         let id = match self.target {
             Target::All => l.main()?,
+            Target::Custom if self.motion().is_none() => l.main()?,
             Target::Light(id) => id,
             _ => return None,
         };
@@ -376,6 +472,7 @@ impl App {
     pub fn colors(&self, e: Effect) -> usize {
         let most = match self.target {
             Target::Windows => 1,
+            Target::Custom if self.motion().is_some() => MAX_COLORS,
             _ => self.chosen().map_or(usize::MAX, |(p, _)| p.colors.into()),
         };
         e.max_colors().min(most)
@@ -387,7 +484,10 @@ impl App {
     }
 
     pub fn has_speed(&self) -> bool {
-        self.chosen().is_none_or(|(p, _)| p.speeds)
+        match self.motion() {
+            Some(m) => m.show.has_speed(),
+            None => self.chosen().is_none_or(|(p, _)| p.speeds),
+        }
     }
 
     /// A controller of a family rustyglow was not tried on yet.
@@ -399,7 +499,15 @@ impl App {
         let mut s = self.setting();
         change(&mut s);
         self.notice = None;
+        if self.target == Target::Custom {
+            self.edit_preset(window, cx, |p| p.look = s);
+            return;
+        }
+        if matches!(self.target, Target::All | Target::Light(_)) {
+            self.stop_playing(window, cx);
+        }
         match self.target {
+            Target::Custom => {}
             Target::All => {
                 self.drafts.clear();
                 if let Some(l) = &mut self.lights {
@@ -440,6 +548,10 @@ impl App {
             return;
         }
         let Some(lights) = self.lights.clone() else { return };
+        if self.player.is_some() {
+            // shown when the effect ends
+            return self.pass_on();
+        }
         self.writing = true;
         let hw = self.hw.clone();
         Self::slowly(window, cx, move || hw.write(&lights, false), |this, r, window, cx| {
@@ -459,6 +571,8 @@ impl App {
 
     pub fn choose(&mut self, t: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.target = t;
+        self.settings = false;
+        self.deleting = None;
         self.slot = 0;
         self.show_color(window, cx);
         cx.notify();
@@ -512,6 +626,11 @@ impl App {
         match knob {
             Knob::Hue => self.hsv.0 = (value * 360.).min(359.9),
             Knob::Saturation => self.hsv.1 = value,
+            Knob::Glass(i) => {
+                let mut g = self.base.glass.map(|n| n.round() as u8);
+                g[i] = (value * 100.).round() as u8;
+                return self.set_view(window, cx, |v| v.glass = Some(g));
+            }
         }
         let (h, s, v) = self.hsv;
         // brightness has a control of its own, so a colour is picked at its full strength
@@ -524,7 +643,7 @@ impl App {
 
     pub fn drag_to(&mut self, x: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         let Some(knob) = self.drag else { return };
-        let b = self.tracks[knob as usize].get();
+        let Some(b) = self.tracks.borrow().get(&knob).map(|b| b.get()) else { return };
         if b.size.width > px(0.) {
             self.turn(knob, (x - b.origin.x) / b.size.width, window, cx);
         }
@@ -590,12 +709,9 @@ impl App {
             if this.notice.is_none() {
                 let forgets = this.lights.as_ref().is_some_and(|l| l.parts.iter().any(|p| !p.saves));
                 let text = if forgets && !this.state.restore {
-                    this.lang.t(
-                        "Saved. This controller may forget it without power: then turn on “Restore at sign-in”.",
-                        "Elmentve. Ez a vezérlő áram nélkül elfelejtheti: akkor kapcsold be a „Betöltés belépéskor” opciót.",
-                    )
+                    this.lang.t("Saved. This controller may forget it without power: then turn on “Restore at sign-in”.", "Elmentve. Ez a vezérlő áram nélkül elfelejtheti: akkor kapcsold be a „Betöltés belépéskor” opciót.", "Kaydedildi. Bu denetleyici elektriksiz kalınca unutabilir: o zaman “Oturum açılışında geri yükle” seçeneğini açın.")
                 } else {
-                    this.lang.t("Saved in the hardware. You can close the window.", "Elmentve a hardverbe. Bezárhatod az ablakot.")
+                    this.lang.t("Saved in the hardware. You can close the window.", "Elmentve a hardverbe. Bezárhatod az ablakot.", "Donanıma kaydedildi. Pencereyi kapatabilirsiniz.")
                 };
                 this.notice = Some(Notice { bad: false, text: text.into() });
             }
@@ -603,12 +719,14 @@ impl App {
     }
 
     fn store(&mut self) {
+        self.unstored = false;
         if self.state.save(&self.state_path).is_err() {
-            self.fail(self.lang.t("The settings file could not be written.", "A beállításfájl nem írható."));
+            self.fail(self.lang.t("The settings file could not be written.", "A beállításfájl nem írható.", "Ayar dosyası yazılamadı."));
         }
     }
 
     pub fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_playing(window, cx);
         // a controller that cannot be read never said what it showed before the first change
         let lost = matches!((&self.lights, &self.saved), (Some(now), Some(then))
             if now.iter().zip(then.iter()).any(|((_, n), (_, t))| n.known && !t.known));
@@ -620,30 +738,323 @@ impl App {
         self.drafts.clear();
         self.notice = None;
         if lost {
-            self.fail(self.lang.t(
-                "This controller cannot tell what it showed before, so that look cannot be put back.",
-                "Ez a vezérlő nem árulja el, mit mutatott korábban, ezért azt nem lehet visszaállítani.",
-            ));
+            self.fail(self.lang.t("This controller cannot tell what it showed before, so that look cannot be put back.", "Ez a vezérlő nem árulja el, mit mutatott korábban, ezért azt nem lehet visszaállítani.", "Bu denetleyici önceden ne gösterdiğini söyleyemiyor, bu yüzden o görünüm geri getirilemez."));
         }
         self.push(window, cx);
         self.show_color(window, cx);
         cx.notify();
     }
 
-    /// What is lit when the window closes is what stays, as with Mystic Light.
+    /// What is lit when the window closes is what stays, as with Mystic Light. A live effect cannot stay by itself: the look
+    /// under it comes back, or a player without a window takes over.
     fn keep_on_close(&mut self) {
-        if let Some(l) = self.lights.clone().filter(|_| self.board_changed())
-            && self.hw.write(&l, true).is_ok()
+        let playing = self.player.take().is_some();
+        let changed = self.board_changed();
+        if let Some(l) = if playing { self.at_rest() } else { self.lights.clone() }
+            && (playing || changed)
+            && self.hw.write(&l, changed).is_ok()
+            && changed
         {
             self.state.lights = Some(l);
         }
         if self.ram_edited && self.ram_changed() && self.other.is_none() && hardware::ram_send(&self.ram, true).is_ok() {
             self.state.ram = Some(self.ram.clone());
         }
-        let _ = self.state.save(&self.state_path);
+        let go_on = playing && self.state.keep_playing;
+        if !go_on {
+            self.state.playing = None;
+        }
+        if self.state.save(&self.state_path).is_ok() && go_on {
+            player::leave_one_behind();
+        }
+    }
+
+    // ---- presets and live effects ----
+
+    /// The Custom Panel's name when the user gave it none.
+    pub fn panel_word(&self) -> &'static str {
+        self.lang.t("Custom Panel", "Egyéni panel", "Özel panel")
+    }
+
+    pub fn preset(&self) -> Option<&Preset> {
+        self.state.panel.get(self.selected?)
+    }
+
+    /// The live effect the controls speak of.
+    pub fn motion(&self) -> Option<&Motion> {
+        self.preset().filter(|_| self.target == Target::Custom)?.motion.as_ref()
+    }
+
+    pub fn name_of(&self, p: &Preset) -> String {
+        if p.name.is_empty() { p.ready().map(|r| self.lang.ready(r)).unwrap_or("–").to_owned() } else { p.name.clone() }
+    }
+
+    /// The sound as the lights hear it, or a made-up tune while they do not.
+    pub fn sound_for(&self, id: Option<u64>, t: f32) -> Sound {
+        match &self.player {
+            Some(p) if id.is_some() && id == self.state.playing => p.sound(),
+            _ => Sound::demo(t),
+        }
+    }
+
+    /// Something in the settings file changed: it is written within a second, not on every step of a slider.
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        self.unstored = true;
+        cx.notify();
+    }
+
+    fn score(&self) -> Option<Score> {
+        let p = self.state.panel.get(self.state.playing?)?;
+        let (look, motion) = (p.look.clone(), p.motion.clone()?);
+        Some(Score { look, motion, places: self.state.panel.places.clone(), lights: self.lights.clone()? })
+    }
+
+    fn at_rest(&self) -> Option<Lights> {
+        self.score().map(|s| player::at_rest(&s)).or_else(|| self.lights.clone())
+    }
+
+    /// The player follows what was changed here.
+    fn pass_on(&self) {
+        if let (Some(p), Some(s)) = (&self.player, self.score()) {
+            p.change(s);
+        }
+    }
+
+    /// One click on a preset.
+    pub fn use_preset(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = Some(id);
+        self.tab = Tab::Edit;
+        self.notice = None;
+        self.choose(Target::Custom, window, cx);
+        self.play(id, window, cx);
+    }
+
+    fn play(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.state.panel.get(id).cloned() else { return };
+        if p.motion.is_none() {
+            self.stop_playing(window, cx);
+            self.drafts.clear();
+            if let Some(l) = &mut self.lights {
+                p.put_on(l);
+            }
+            if self.state.ram_on {
+                self.ram = p.look.clone();
+                self.ram_edited = true;
+            }
+            self.push(window, cx);
+            return;
+        }
+        let Some(lights) = &self.lights else { return };
+        if live::strips(lights, &self.state.panel.places).is_empty() {
+            self.fail(self.lang.t(
+                "No light here can show a live effect. Look at “Lights in the case”.",
+                "Itt egyik fény sem tud élő effektet mutatni. Nézd meg a „Fények a házban” részt.",
+                "Buradaki hiçbir ışık canlı efekt gösteremez. “Kasadaki ışıklar” bölümüne bakın.",
+            ));
+            return;
+        }
+        if self.state.lights.is_none() {
+            // what to go back to, should this program be ended the hard way
+            self.state.lights = self.saved.clone();
+        }
+        self.state.playing = Some(id);
+        if let Some(score) = self.score() {
+            match &self.player {
+                Some(player) => player.change(score),
+                None => self.player = Some(Player::start(self.hw.clone(), score)),
+            }
+        }
+        self.keep(cx);
+    }
+
+    /// Ends the live effect; the look under it comes back.
+    pub fn stop_playing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.player.is_none() {
+            return;
+        }
+        self.lights = self.at_rest();
+        self.player = None;
+        self.state.playing = None;
+        self.push(window, cx);
+        self.keep(cx);
+    }
+
+    /// Changes the preset on the page; the lights follow.
+    pub fn edit_preset(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Preset)) {
+        let Some(id) = self.selected else { return };
+        let Some(p) = self.state.panel.get_mut(id) else { return };
+        let was = p.look.clone();
+        change(p);
+        if p.look != was {
+            // one look for all from now on
+            p.each.clear();
+        }
+        if let Some(m) = &p.motion {
+            debug_assert!(m.is_valid());
+        }
+        self.play(id, window, cx);
+        self.keep(cx);
+    }
+
+    pub fn edit_motion(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Motion)) {
+        self.edit_preset(window, cx, |p| {
+            if let Some(m) = &mut p.motion {
+                change(m);
+            }
+        });
+    }
+
+    pub fn open_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = Tab::Library;
+        self.choose(Target::Custom, window, cx);
+    }
+
+    /// An effect of the controller's, or one of ours, for the preset on the page.
+    pub fn set_show(&mut self, motion: Option<Motion>, effect: Effect, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_preset(window, cx, |p| {
+            p.look.effect = effect;
+            p.motion = motion;
+        });
+        self.show_color(window, cx);
+    }
+
+    /// The + button: what is set now becomes a preset, ready to be named.
+    pub fn save_as_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let word = self.lang.t("Preset", "Preset", "Ön ayar");
+        let name = self.state.panel.free_name(word);
+        let new = match self.preset().filter(|_| self.target == Target::Custom) {
+            Some(p) => Preset { from: None, name, shown: true, ..p.clone() },
+            None => {
+                let look = self.setting();
+                let mine = matches!(self.target, Target::All | Target::Light(_));
+                let each = self.lights.iter().flat_map(|l| l.iter()).filter(|(_, l)| mine && l.known && l.setting != look);
+                let each = each.map(|(_, l)| (l.name.clone(), l.setting.clone())).collect();
+                Preset { id: 0, from: None, name, shown: true, look, each, motion: None }
+            }
+        };
+        let id = self.state.panel.add(new);
+        self.selected = Some(id);
+        self.tab = Tab::Edit;
+        self.choose(Target::Custom, window, cx);
+        if self.player.is_some() {
+            self.play(id, window, cx);
+        }
+        self.begin_rename(id, window, cx);
+        self.keep(cx);
+    }
+
+    pub fn begin_rename(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.state.panel.get(id).map(|p| self.name_of(p)) else { return };
+        self.renaming = Some(id);
+        if let Some(i) = self.state.panel.presets.iter().filter(|p| p.shown).position(|p| p.id == id) {
+            self.panel_scroll.scroll_to_item(i);
+        }
+        self.rename.update(cx, |i, cx| {
+            i.set_value(name, window, cx);
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn end_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.renaming.take() else { return };
+        let name: String = self.rename.read(cx).value().trim().chars().take(40).collect();
+        let same = self.state.panel.get(id).is_some_and(|p| self.name_of(p) == name);
+        if let Some(p) = self.state.panel.get_mut(id).filter(|p| !same && (!name.is_empty() || p.from.is_some())) {
+            // a ready-made one without a name of its own has its translated name back
+            p.name = name;
+        }
+        self.keep(cx);
+    }
+
+    pub fn tick(&mut self, r: &'static Ready, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !on && let Some(p) = self.state.panel.presets.iter().find(|p| p.from.as_deref() == Some(r.id)) {
+            self.let_go(p.id, window, cx);
+        }
+        self.state.panel.tick(r, on);
+        self.keep(cx);
+    }
+
+    /// Shows or hides a preset of the user's own.
+    pub fn show_own(&mut self, id: u64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !on {
+            self.let_go(id, window, cx);
+        }
+        if let Some(p) = self.state.panel.get_mut(id) {
+            p.shown = on;
+        }
+        self.keep(cx);
+    }
+
+    fn let_go(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.playing == Some(id) {
+            self.stop_playing(window, cx);
+        }
+        if self.selected == Some(id) {
+            self.selected = None;
+        }
+    }
+
+    pub fn delete_preset(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go(id, window, cx);
+        self.state.panel.presets.retain(|p| p.id != id);
+        self.keep(cx);
+    }
+
+    pub fn restore_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_preset(window, cx, |p| {
+            if let Some(r) = p.ready() {
+                *p = Preset { name: p.name.clone(), ..r.preset(p.id) };
+            }
+        });
+        self.show_color(window, cx);
+    }
+
+    pub fn move_preset(&mut self, id: u64, down: bool, cx: &mut Context<Self>) {
+        self.state.panel.shift(id, down);
+        self.keep(cx);
+    }
+
+    pub fn places(&self) -> Vec<(LightId, Place)> {
+        self.lights.as_ref().map(|l| live::places(l, &self.state.panel.places)).unwrap_or_default()
+    }
+
+    pub fn set_places(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Vec<Place>)) {
+        let mut v: Vec<Place> = self.places().into_iter().map(|(_, p)| p).collect();
+        change(&mut v);
+        self.state.panel.places = v;
+        self.pass_on();
+        self.keep(cx);
+    }
+
+    pub fn set_panel(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut glow_core::presets::Panel)) {
+        change(&mut self.state.panel);
+        if !self.state.panel.on && self.target == Target::Custom {
+            self.target = Target::All;
+        }
+        self.keep(cx);
+    }
+
+    pub fn set_keep_playing(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.state.keep_playing = on;
+        self.keep(cx);
+    }
+
+    pub fn set_view(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut View)) {
+        change(&mut self.state.view);
+        self.read_look(window, cx);
+        self.keep(cx);
+    }
+
+    pub fn set_language(&mut self, code: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.lang = code.map(str::to_owned);
+        self.read_look(window, cx);
+        self.keep(cx);
     }
 
     pub fn blink(&mut self, id: LightId, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_playing(window, cx);
         let Some(lights) = self.lights.clone() else { return };
         self.busy = true;
         let hw = self.hw.clone();
@@ -667,26 +1078,16 @@ impl App {
         cx.notify();
     }
 
-    pub fn switch_language(&mut self, cx: &mut Context<Self>) {
-        self.lang.hu = !self.lang.hu;
-        self.state.lang = Some(if self.lang.hu { "hu" } else { "en" }.into());
-        self.store();
-        cx.notify();
-    }
-
     // ---- what needs administrator rights ----
 
     fn outcome(&mut self, o: Outcome) -> bool {
         let l = self.lang;
         match o {
             Outcome::Done => return true,
-            Outcome::Declined => self.fail(l.t("Windows' permission was not given.", "Nem kaptam engedélyt a Windowstól.")),
-            Outcome::NeedsRestart => self.fail(l.t(
-                "The driver is installed. Restart Windows to use it.",
-                "A driver telepítve. Indítsd újra a Windowst a használatához.",
-            )),
-            Outcome::Driver => self.fail(l.t("The PawnIO driver could not be installed.", "A PawnIO driver nem települt.")),
-            Outcome::Failed => self.fail(l.t("The helper program failed.", "A segédprogram hibával leállt.")),
+            Outcome::Declined => self.fail(l.t("Windows' permission was not given.", "Nem kaptam engedélyt a Windowstól.", "Windows izni verilmedi.")),
+            Outcome::NeedsRestart => self.fail(l.t("The driver is installed. Restart Windows to use it.", "A driver telepítve. Indítsd újra a Windowst a használatához.", "Sürücü yüklendi. Kullanmak için Windows'u yeniden başlatın.")),
+            Outcome::Driver => self.fail(l.t("The PawnIO driver could not be installed.", "A PawnIO driver nem települt.", "PawnIO sürücüsü yüklenemedi.")),
+            Outcome::Failed => self.fail(l.t("The helper program failed.", "A segédprogram hibával leállt.", "Yardımcı program başarısız oldu.")),
         }
         o == Outcome::NeedsRestart
     }
@@ -706,7 +1107,7 @@ impl App {
     pub fn copy_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         Self::slowly(window, cx, board::report, |this, text, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            let text = this.lang.t("Copied. It holds no serial numbers.", "Vágólapra másolva. Sorozatszám nincs benne.");
+            let text = this.lang.t("Copied. It holds no serial numbers.", "Vágólapra másolva. Sorozatszám nincs benne.", "Kopyalandı. Seri numarası içermez.");
             this.notice = Some(Notice { bad: false, text: text.into() });
         });
     }

@@ -1,22 +1,25 @@
 //! How the window looks: panes of glass over rustyfiles' HyperGlass, lit by the colour that is chosen.
 
 use glow_core::lights::Kind;
+use glow_core::live::{self, Motion};
 use glow_core::model::{Effect, MAX_BRIGHTNESS, MAX_SPEED, Rgb, Setting};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Sizable as _, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app::{App, Knob, Target};
+use glow_core::preview;
+use glow_core::sound::Sound;
+
+use crate::app::{App, Knob, Tab, Target};
 use crate::hardware::RamSetup;
-use crate::look::Look;
-use crate::preview;
+use crate::look::{self, Look, solid as paint};
 
 const LEDS: usize = 28;
 
-const SWATCHES: [Rgb; 12] = [
+pub const SWATCHES: [Rgb; 12] = [
     Rgb::new(255, 0, 0),
     Rgb::new(255, 72, 0),
     Rgb::new(255, 160, 0),
@@ -31,35 +34,31 @@ const SWATCHES: [Rgb; 12] = [
     Rgb::new(255, 255, 255),
 ];
 
-fn paint(c: Rgb) -> Hsla {
-    rgb((u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b)).into()
-}
-
-fn glow(c: Hsla, blur: f32, spread: f32) -> BoxShadow {
+pub fn glow(c: Hsla, blur: f32, spread: f32) -> BoxShadow {
     BoxShadow::new(px(0.), px(0.), c).blur_radius(px(blur)).spread_radius(px(spread))
 }
 
 /// A pane: brighter at the top where the light falls on it, with a fine bright edge.
-fn pane(l: &Look) -> Div {
+pub fn pane(l: &Look) -> Div {
     let (top, bottom, edge) = if l.dark {
         (white().opacity(0.085), white().opacity(0.025), white().opacity(0.13))
     } else {
         (white().opacity(0.62), white().opacity(0.34), white().opacity(0.75))
     };
     div()
-        .rounded(px(18.))
+        .rounded(px(l.round))
         .border_1()
         .border_color(edge)
         .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(bottom, 1.)))
         .shadow(vec![BoxShadow::new(px(0.), px(1.), white().opacity(if l.dark { 0.10 } else { 0.5 })).blur_radius(px(1.)).inset()])
 }
 
-fn caption(l: &Look, text: impl Into<SharedString>) -> Div {
+pub fn caption(l: &Look, text: impl Into<SharedString>) -> Div {
     div().text_xs().text_color(l.text_secondary).child(text.into())
 }
 
 /// A capsule that can be chosen, by mouse or keyboard.
-fn capsule(id: impl Into<ElementId>, l: &Look, chosen: bool, light: Hsla) -> Stateful<Div> {
+pub fn capsule(id: impl Into<ElementId>, l: &Look, chosen: bool, light: Hsla) -> Stateful<Div> {
     let (hover, pressed, ring) = (l.hover, l.pressed, l.accent.opacity(0.7));
     div()
         .id(id)
@@ -86,12 +85,20 @@ impl App {
     }
 
     /// A look as this hardware shows it: some effects bring their own colours.
-    fn shown(&self, s: Setting) -> Setting {
+    pub fn shown(&self, s: Setting) -> Setting {
         Setting { rainbow: s.rainbow || self.own_colors(s.effect), ..s }
     }
 
+    /// LED `i` of `n` in a preview.
+    pub fn led(&self, look: &Setting, motion: Option<&Motion>, i: usize, n: usize, t: f32, sound: &Sound) -> Rgb {
+        match motion {
+            Some(m) => live::led(look, m, i, n, t, sound),
+            None => preview::led(look, i, n, t),
+        }
+    }
+
     /// The colour the window itself is lit with.
-    fn light(&self, s: &Setting) -> Hsla {
+    pub fn light(&self, s: &Setting) -> Hsla {
         let c = match s.effect {
             Effect::Off => return self.look.text_secondary.opacity(0.6),
             _ if s.uses_rainbow() => return self.look.accent,
@@ -106,10 +113,10 @@ impl App {
         let s = self.setting_of(t);
         let unlit = t == Target::Ram && !self.ram_ready();
         let light = if unlit { l.text_secondary.opacity(0.6) } else { self.light(&s) };
-        capsule(SharedString::from(format!("device-{name}")), l, self.target == t, light)
+        capsule(SharedString::from(format!("device-{name}")), l, self.target == t && !self.settings, light)
             .w_full()
             .px_3()
-            .py_2()
+            .map(|d| if l.compact { d.py_1() } else { d.py_2() })
             .flex()
             .items_center()
             .gap_3()
@@ -118,7 +125,7 @@ impl App {
                 v_flex()
                     .min_w_0()
                     .child(div().text_sm().whitespace_nowrap().child(name))
-                    .when(!note.is_empty(), |d| d.child(caption(l, note).truncate())),
+                    .when(!note.is_empty() && !l.compact, |d| d.child(caption(l, note).truncate())),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.choose(t, window, cx)))
     }
@@ -127,61 +134,63 @@ impl App {
         let t = self.lang;
         let mut list: Vec<AnyElement> = Vec::new();
         if let Some(lights) = self.lights.as_ref().filter(|l| !l.is_empty()) {
-            let mut all = if self.model.is_empty() { t.t("Motherboard", "Alaplap").to_owned() } else { self.model.clone() };
+            let mut all = if self.model.is_empty() { t.t("Motherboard", "Alaplap", "Anakart").to_owned() } else { self.model.clone() };
             if self.state.ram_on {
                 all.push_str(" + RAM");
             }
-            list.push(self.device(Target::All, t.t("Everything", "Összes").into(), all, cx).into_any_element());
+            list.push(self.device(Target::All, t.t("Everything", "Összes", "Tümü").into(), all, cx).into_any_element());
             for (id, light) in lights.iter() {
                 let note = match light.kind {
-                    Kind::Rgb => t.t("12 V strip", "12 V szalag"),
-                    Kind::Fan => t.t("Fans, JAF", "Ventilátorok, JAF"),
-                    Kind::Board => t.t("On the board", "Az alaplapon"),
-                    Kind::Argb => t.t("5 V addressable", "5 V címezhető"),
+                    Kind::Rgb => t.t("12 V strip", "12 V szalag", "12 V şerit"),
+                    Kind::Fan => t.t("Fans, JAF", "Ventilátorok, JAF", "Fanlar, JAF"),
+                    Kind::Board => t.t("On the board", "Az alaplapon", "Kartın üzerinde"),
+                    Kind::Argb => t.t("5 V addressable", "5 V címezhető", "5 V adreslenebilir"),
                 };
                 list.push(self.device(Target::Light(id), light.name.clone(), note.into(), cx).into_any_element());
             }
         }
-        list.push(self.device(Target::Ram, t.t("Memory", "RAM").into(), "ENE DDR4 / DDR5".into(), cx).into_any_element());
+        list.push(self.device(Target::Ram, t.t("Memory", "RAM", "Bellek").into(), "ENE DDR4 / DDR5".into(), cx).into_any_element());
         if !self.lamps.is_empty() {
             list.push(self.device(Target::Windows, "Windows".into(), "Dynamic Lighting".into(), cx).into_any_element());
         }
-        let restore = Switch::new("restore")
-            .small()
-            .checked(self.state.restore)
-            .label(t.t("Restore at sign-in", "Betöltés belépéskor"))
-            .tooltip(t.t(
-                "Only for hardware that forgets its look without power. Runs once and exits.",
-                "Csak akkor kell, ha a hardver áram nélkül elfelejti a színt. Egyszer lefut, majd kilép.",
-            ))
-            .on_click(cx.listener(|this, on: &bool, _, cx| this.set_restore(*on, cx)));
+        let settings = capsule("settings", &self.look, self.settings, self.look.accent)
+            .px_3()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(Icon::new(IconName::Settings).small())
+            .child(div().text_sm().child(t.t("Settings", "Beállítások", "Ayarlar")))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings = !this.settings;
+                cx.notify();
+            }));
+        let lights = pane(&self.look).id("devices").flex_1().min_h_0().overflow_y_scroll().p_2().flex().flex_col().gap_1().children(list);
+        let panel = self.state.panel.on.then(|| self.panel(cx).into_any_element());
+        let (above, below) = if self.state.panel.below { (None, panel) } else { (panel, None) };
         v_flex()
-            .w(px(228.))
+            .w(px(if self.look.compact { 204. } else { 236. }))
             .flex_none()
             .h_full()
             .gap_2()
-            .child(
-                pane(&self.look)
-                    .id("devices")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_2()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(list),
-            )
-            .child(pane(&self.look).p_3().child(restore))
+            .children(above)
+            .child(lights)
+            .children(below)
+            .child(pane(&self.look).flex_none().p_1().child(settings))
     }
 
     fn strip(&self, s: &Setting) -> impl IntoElement {
         let t = self.born.elapsed().as_secs_f32();
         let light = self.light(s);
+        let motion = self.motion();
+        let id = if self.target == Target::Custom { self.selected } else { None };
+        let sound = self.sound_for(id, t);
+        let effect = motion.map_or_else(|| self.lang.effect(s.effect), |m| self.lang.show(m.show));
         let name = match self.target {
-            Target::All => self.lang.t("Everything", "Összes").to_string(),
+            Target::Custom => self.preset().map(|p| self.name_of(p)).unwrap_or_default(),
+            Target::All => self.lang.t("Everything", "Összes", "Tümü").to_string(),
             Target::Light(id) => self.lights.as_ref().and_then(|l| l.get(id)).map(|l| l.name.clone()).unwrap_or_default(),
-            Target::Ram => self.lang.t("Memory", "RAM").into(),
+            Target::Ram => self.lang.t("Memory", "RAM", "Bellek").into(),
             Target::Windows => self.lamps.join(", "),
         };
         let off = if self.look.dark { white().opacity(0.07) } else { black().opacity(0.08) };
@@ -194,10 +203,10 @@ impl App {
                 h_flex()
                     .justify_between()
                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(name))
-                    .child(caption(&self.look, self.lang.effect(s.effect))),
+                    .child(caption(&self.look, effect)),
             )
             .child(h_flex().mt_4().mb_1().justify_between().children((0..LEDS).map(|i| {
-                let c = preview::led(s, i, LEDS, t);
+                let c = self.led(s, motion, i, LEDS, t, &sound);
                 let level = f32::from(c.r.max(c.g).max(c.b)) / 255.;
                 let c = paint(c);
                 div()
@@ -235,21 +244,29 @@ impl App {
     }
 
     /// A track with a round handle; the colours along it are what the handle picks.
-    fn track(&self, knob: Knob, at: f32, cx: &Context<Self>) -> impl IntoElement {
+    pub fn track(&self, knob: Knob, at: f32, cx: &Context<Self>) -> impl IntoElement {
         let (h, s, _) = self.hsv;
-        let bounds = self.tracks[knob as usize].clone();
+        let bounds = self.tracks.borrow_mut().entry(knob).or_default().clone();
+        let (accent, plain) = (look::plain_rgb(self.look.accent), Rgb::new(110, 110, 110));
         let stops: Vec<Rgb> = match knob {
             Knob::Hue => (0..=6).map(|i| preview::hsv(i as f32 * 60., 1., 1.)).collect(),
             Knob::Saturation => vec![Rgb::new(255, 255, 255), preview::hsv(h, 1., 1.)],
+            Knob::Glass(_) => vec![plain, accent],
         };
         let n = stops.len() - 1;
         let handle = match knob {
             Knob::Hue => preview::hsv(h, 1., 1.),
             Knob::Saturation => preview::hsv(h, s, 1.),
+            Knob::Glass(_) => preview::mix(plain, accent, at.clamp(0., 1.)),
+        };
+        let id = match knob {
+            Knob::Hue => 0,
+            Knob::Saturation => 1,
+            Knob::Glass(i) => 2 + i,
         };
         let ring = self.look.accent.opacity(0.7);
         div()
-            .id(("track", knob as usize))
+            .id(("track", id))
             .relative()
             .h(px(22.))
             .w_full()
@@ -355,7 +372,7 @@ impl App {
                             Button::new("add")
                                 .ghost()
                                 .label("+")
-                                .tooltip(t.t("Add a colour", "Szín hozzáadása"))
+                                .tooltip(t.t("Add a colour", "Szín hozzáadása", "Renk ekle"))
                                 .on_click(cx.listener(|this, _, window, cx| this.add_color(window, cx))),
                         )
                     })
@@ -364,7 +381,7 @@ impl App {
                             Button::new("remove")
                                 .ghost()
                                 .label("−")
-                                .tooltip(t.t("Remove this colour", "Szín törlése"))
+                                .tooltip(t.t("Remove this colour", "Szín törlése", "Bu rengi kaldır"))
                                 .on_click(cx.listener(|this, _, window, cx| this.remove_color(window, cx))),
                         )
                     })
@@ -374,7 +391,7 @@ impl App {
                             Switch::new("rainbow")
                                 .small()
                                 .checked(s.rainbow)
-                                .label(t.t("Rainbow", "Szivárvány"))
+                                .label(t.t("Rainbow", "Szivárvány", "Gökkuşağı"))
                                 .on_click(cx.listener(|this, on: &bool, window, cx| {
                                     let on = *on;
                                     this.edit(window, cx, |s| s.rainbow = on)
@@ -394,17 +411,17 @@ impl App {
                     )
             })
             .when(!own, |d| {
-                d.child(caption(l, t.t("The controller's own rainbow colours.", "A vezérlő saját szivárványszínei.")))
+                d.child(caption(l, t.t("The controller's own rainbow colours.", "A vezérlő saját szivárványszínei.", "Denetleyicinin kendi gökkuşağı renkleri.")))
             })
     }
 
-    fn level(
+    pub fn level(
         &self,
         id: &'static str,
         name: &'static str,
         steps: std::ops::RangeInclusive<u8>,
         value: u8,
-        set: fn(&mut Setting, u8),
+        set: impl Fn(&mut App, u8, &mut Window, &mut Context<App>) + Copy + 'static,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let l = &self.look;
@@ -423,7 +440,7 @@ impl App {
                 .focus_visible(move |s| s.border_color(ring))
                 .bg(if on { accent } else { off })
                 .when(!on, |d| d.hover(move |s| s.bg(accent.opacity(0.35))))
-                .on_click(cx.listener(move |this, _, window, cx| this.edit(window, cx, |s| set(s, n))))
+                .on_click(cx.listener(move |this, _, window, cx| set(this, n, window, cx)))
         })))
     }
 
@@ -440,10 +457,11 @@ impl App {
             .flex()
             .flex_col()
             .gap_4()
-            .child(self.level("bright", t.t("Brightness", "Fényerő"), 1..=MAX_BRIGHTNESS, s.brightness, |s, n| s.brightness = n, cx))
+            .child(self.level("bright", t.t("Brightness", "Fényerő", "Parlaklık"), 1..=MAX_BRIGHTNESS, s.brightness, |this, n, window, cx| this.edit(window, cx, |s| s.brightness = n), cx))
             .when(s.effect.moves() && self.has_speed(), |d| {
-                d.child(self.level("speed", t.t("Speed", "Sebesség"), 0..=MAX_SPEED, s.speed, |s, n| s.speed = n, cx))
+                d.child(self.level("speed", t.t("Speed", "Sebesség", "Hız"), 0..=MAX_SPEED, s.speed, |this, n, window, cx| this.edit(window, cx, |s| s.speed = n), cx))
             })
+            .when_some(self.motion().cloned(), |d, m| d.child(self.motion_controls(&m, cx)))
             .when_some(light, |d, (id, leds)| {
                 let step = |name: &'static str, leds: u8, by: i32| {
                     Button::new(name)
@@ -453,7 +471,7 @@ impl App {
                         .on_click(cx.listener(move |this, _, window, cx| this.set_leds(id, i32::from(leds) + by, window, cx)))
                 };
                 d.when_some(leds, |d, n| {
-                    d.child(v_flex().gap_1().child(caption(&self.look, t.t("LEDs on this header", "LED-ek ezen a csatlakozón"))).child(
+                    d.child(v_flex().gap_1().child(caption(&self.look, t.t("LEDs on this header", "LED-ek ezen a csatlakozón", "Bu bağlantıdaki LED sayısı"))).child(
                         h_flex()
                             .justify_between()
                             .child(step("less10", n, -10))
@@ -468,7 +486,7 @@ impl App {
                         .outline()
                         .small()
                         .disabled(self.busy)
-                        .label(t.t("Blink to find it", "Villogtatás"))
+                        .label(t.t("Blink to find it", "Villogtatás", "Bulmak için yanıp söndür"))
                         .on_click(cx.listener(move |this, _, window, cx| this.blink(id, window, cx))),
                 )
             })
@@ -477,7 +495,7 @@ impl App {
     fn ram_pane(&self, cx: &Context<Self>) -> impl IntoElement {
         let (l, t) = (&self.look, self.lang);
         let sticks = self.ram_info.sticks.iter().enumerate().map(|(i, s)| {
-            caption(l, format!("{} {} · {} LED · {} · 0x{:02X}", t.t("Module", "Modul"), i + 1, s.leds, s.firmware, s.address))
+            caption(l, format!("{} {} · {} LED · {} · 0x{:02X}", t.t("Module", "Modul", "Modül"), i + 1, s.leds, s.firmware, s.address))
         });
         let ready = self.ram_ready();
         pane(l)
@@ -487,23 +505,15 @@ impl App {
             .flex_col()
             .gap_2()
             .when(!ready, |d| {
-                d.child(div().text_sm().child(t.t(
-                    "Memory lighting needs a driver. rustyglow brings PawnIO 2.2.0 with it: signed, open source. \
-                     Windows asks for permission once.",
-                    "A RAM világításához driver kell. A rustyglow magával hozza a PawnIO 2.2.0-t: aláírt, nyílt forrású. \
-                     A Windows egyszer kér engedélyt.",
-                )))
-                .child(caption(l, t.t(
-                    "FACEIT refused PawnIO before 2.1. The current one is reported to pass, but FACEIT can change its list.",
-                    "A FACEIT a 2.1 előtti PawnIO-t tiltotta. A mostani a visszajelzések szerint átmegy, de a FACEIT listája változhat.",
-                )))
+                d.child(div().text_sm().child(t.t("Memory lighting needs a driver. rustyglow brings PawnIO 2.2.0 with it: signed, open source. Windows asks for permission once.", "A RAM világításához driver kell. A rustyglow magával hozza a PawnIO 2.2.0-t: aláírt, nyílt forrású. A Windows egyszer kér engedélyt.", "Bellek ışıkları bir sürücü gerektirir. rustyglow PawnIO 2.2.0 ile gelir: imzalı, açık kaynak. Windows bir kez izin ister.")))
+                .child(caption(l, t.t("FACEIT refused PawnIO before 2.1. The current one is reported to pass, but FACEIT can change its list.", "A FACEIT a 2.1 előtti PawnIO-t tiltotta. A mostani a visszajelzések szerint átmegy, de a FACEIT listája változhat.", "FACEIT, 2.1 öncesi PawnIO'yu engelliyordu. Şimdikinin sorunsuz çalıştığı bildiriliyor, ancak FACEIT listesini değiştirebilir.")))
                 .child(
                     Button::new("install")
                         .primary()
                         .disabled(self.busy)
                         .label(match self.ram_setup {
-                            RamSetup::Outdated => t.t("Update the memory helper", "RAM segédprogram frissítése"),
-                            _ => t.t("Turn memory lighting on", "RAM világítás bekapcsolása"),
+                            RamSetup::Outdated => t.t("Update the memory helper", "RAM segédprogram frissítése", "Bellek yardımcısını güncelle"),
+                            _ => t.t("Turn memory lighting on", "RAM világítás bekapcsolása", "Bellek ışıklarını aç"),
                         })
                         .on_click(cx.listener(|this, _, window, cx| this.install_ram(window, cx))),
                 )
@@ -516,13 +526,13 @@ impl App {
                     .child(
                         h_flex()
                             .justify_between()
-                            .child(caption(l, t.t("Memory changes when you save.", "A RAM mentéskor változik.")))
+                            .child(caption(l, t.t("Memory changes when you save.", "A RAM mentéskor változik.", "Bellek, kaydettiğinizde değişir.")))
                             .child(
                                 Button::new("remove-ram")
                                     .ghost()
                                     .small()
                                     .disabled(self.busy)
-                                    .label(t.t("Remove the driver", "Driver eltávolítása"))
+                                    .label(t.t("Remove the driver", "Driver eltávolítása", "Sürücüyü kaldır"))
                                     .on_click(cx.listener(|this, _, window, cx| this.remove_ram(window, cx))),
                             ),
                     )
@@ -539,27 +549,10 @@ impl App {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t.t(
-                "rustyglow will install the PawnIO driver",
-                "A rustyglow telepíti a PawnIO drivert",
-            )))
-            .child(div().text_sm().child(t.t(
-                "The lights on memory modules can only be reached through a kernel driver. rustyglow brings PawnIO 2.2.0 for \
-                 this: a trustworthy, signed, open-source driver that only runs modules signed by its author.",
-                "A RAM modulok fényeit csak kernel driveren át lehet elérni. A rustyglow ehhez a PawnIO 2.2.0-t hozza: \
-                 megbízható, aláírt, nyílt forrású driver, és csak a készítője által aláírt modulokat futtat.",
-            )))
-            .child(div().text_sm().child(t.t(
-                "Windows will ask for permission. The motherboard's lights work without the driver, and you can remove it \
-                 any time on the Memory page.",
-                "A Windows engedélyt fog kérni. Az alaplap fényei a driver nélkül is működnek, és a RAM oldalon bármikor \
-                 eltávolíthatod.",
-            )))
-            .child(caption(l, t.t(
-                "Anti-cheats keep their own driver lists. FACEIT refused PawnIO before 2.1; the current one is reported to pass.",
-                "Az anti-cheatek saját driverlistát vezetnek. A FACEIT a 2.1 előtti PawnIO-t tiltotta; a mostani a \
-                 visszajelzések szerint átmegy.",
-            )))
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t.t("rustyglow will install the PawnIO driver", "A rustyglow telepíti a PawnIO drivert", "rustyglow PawnIO sürücüsünü yükleyecek")))
+            .child(div().text_sm().child(t.t("The lights on memory modules can only be reached through a kernel driver. rustyglow brings PawnIO 2.2.0 for this: a trustworthy, signed, open-source driver that only runs modules signed by its author.", "A RAM modulok fényeit csak kernel driveren át lehet elérni. A rustyglow ehhez a PawnIO 2.2.0-t hozza: megbízható, aláírt, nyílt forrású driver, és csak a készítője által aláírt modulokat futtat.", "Bellek modüllerinin ışıklarına yalnızca bir çekirdek sürücüsüyle erişilebilir. rustyglow bunun için PawnIO 2.2.0 ile gelir: güvenilir, imzalı, açık kaynak bir sürücüdür ve yalnızca yazarının imzaladığı modülleri çalıştırır.")))
+            .child(div().text_sm().child(t.t("Windows will ask for permission. The motherboard's lights work without the driver, and you can remove it any time on the Memory page.", "A Windows engedélyt fog kérni. Az alaplap fényei a driver nélkül is működnek, és a RAM oldalon bármikor eltávolíthatod.", "Windows izin isteyecek. Anakartın ışıkları sürücü olmadan da çalışır ve sürücüyü Bellek sayfasından istediğiniz zaman kaldırabilirsiniz.")))
+            .child(caption(l, t.t("Anti-cheats keep their own driver lists. FACEIT refused PawnIO before 2.1; the current one is reported to pass.", "Az anti-cheatek saját driverlistát vezetnek. A FACEIT a 2.1 előtti PawnIO-t tiltotta; a mostani a visszajelzések szerint átmegy.", "Hile önleme programlarının kendi sürücü listeleri vardır. FACEIT, 2.1 öncesi PawnIO'yu engelliyordu; şimdikinin sorunsuz çalıştığı bildiriliyor.")))
             .child(
                 h_flex()
                     .mt_2()
@@ -568,13 +561,13 @@ impl App {
                     .child(
                         Button::new("skip-driver")
                             .ghost()
-                            .label(t.t("Skip memory lighting", "RAM világítás nélkül"))
+                            .label(t.t("Skip memory lighting", "RAM világítás nélkül", "Bellek ışıkları olmadan devam et"))
                             .on_click(cx.listener(|this, _, window, cx| this.answer(false, window, cx))),
                     )
                     .child(
                         Button::new("install-driver")
                             .primary()
-                            .label(t.t("Install PawnIO", "PawnIO telepítése"))
+                            .label(t.t("Install PawnIO", "PawnIO telepítése", "PawnIO'yu yükle"))
                             .on_click(cx.listener(|this, _, window, cx| this.answer(true, window, cx))),
                     ),
             );
@@ -613,30 +606,23 @@ impl App {
         h_flex()
             .flex_none()
             .gap_2()
-            .child(
-                Button::new("language")
-                    .ghost()
-                    .small()
-                    .label(t.t("Magyar", "English"))
-                    .on_click(cx.listener(|this, _, _, cx| this.switch_language(cx))),
-            )
             .child(caption(
                 &self.look,
-                if changed { t.t("Shown, not saved yet", "Látszik, de még nincs mentve") } else { "" },
+                if changed { t.t("Shown, not saved yet", "Látszik, de még nincs mentve", "Gösteriliyor, henüz kaydedilmedi") } else { "" },
             ))
             .child(div().flex_1())
             .child(
                 Button::new("revert")
                     .ghost()
                     .disabled(!changed || self.busy)
-                    .label(t.t("Undo", "Visszavonás"))
+                    .label(t.t("Undo", "Visszavonás", "Geri al"))
                     .on_click(cx.listener(|this, _, window, cx| this.revert(window, cx))),
             )
             .child(
                 Button::new("save")
                     .primary()
                     .disabled(!changed || self.busy)
-                    .label(t.t("Save to hardware", "Mentés a hardverbe"))
+                    .label(t.t("Save to hardware", "Mentés a hardverbe", "Donanıma kaydet"))
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             )
     }
@@ -650,17 +636,24 @@ impl Render for App {
         let usable = match self.target {
             Target::Ram => self.ram_ready(),
             Target::Windows => true,
+            Target::Custom => self.lights.is_some() && self.tab == Tab::Edit && self.preset().is_some(),
             _ => self.lights.is_some(),
-        };
+        } && !self.settings;
+        let custom = self.target == Target::Custom && !self.settings;
+        let live = self.player.as_ref().and_then(|p| match p.failed() {
+            Some(e) => Some(t.hid(e)),
+            None if p.deaf() => Some(t.t("No sound output found, so the music effects stay dark.", "Nincs hangkimenet, ezért a zenés effektek sötétek maradnak.", "Ses çıkışı bulunamadı, bu yüzden müzik efektleri karanlık kalır.")),
+            None => None,
+        });
         let other = self.other.map(|name| {
-            let text = t.t("is running and can overwrite these colours.", "fut, és felülírhatja ezeket a színeket.");
+            let text = t.t("is running and can overwrite these colours.", "fut, és felülírhatja ezeket a színeket.", "çalışıyor ve bu renklerin üzerine yazabilir.");
             self.banner(true, format!("{name} {text}")).when(name == "Mystic Light", |d| {
                 d.child(
                     Button::new("stop-mystic")
                         .outline()
                         .small()
                         .disabled(self.busy)
-                        .label(t.t("Stop it", "Leállítás"))
+                        .label(t.t("Stop it", "Leállítás", "Durdur"))
                         .on_click(cx.listener(|this, _, window, cx| this.stop_mystic(window, cx))),
                 )
             })
@@ -669,14 +662,11 @@ impl Render for App {
             Button::new("report")
                 .outline()
                 .small()
-                .label(t.t("Copy details", "Adatok másolása"))
+                .label(t.t("Copy details", "Adatok másolása", "Ayrıntıları kopyala"))
                 .on_click(cx.listener(|this, _, window, cx| this.copy_report(window, cx)))
         };
         let untried = self.untried().map(|name| {
-            let text = t.t(
-                "support is new and was not tried on every board. If something is wrong, copy the details into a GitHub issue.",
-                "támogatása új, nem minden lapon kipróbált. Ha valami nem jó, másold az adatokat egy GitHub hibajegybe.",
-            );
+            let text = t.t("support is new and was not tried on every board. If something is wrong, copy the details into a GitHub issue.", "támogatása új, nem minden lapon kipróbált. Ha valami nem jó, másold az adatokat egy GitHub hibajegybe.", "desteği yeni ve her kartta denenmedi. Bir sorun varsa ayrıntıları bir GitHub kaydına kopyalayın.");
             self.banner(false, format!("{name}: {text}")).child(report(cx))
         });
         let content = v_flex()
@@ -696,10 +686,17 @@ impl Render for App {
                     .children(untried)
                     .when_some(self.board_error, |d, e| d.child(self.banner(true, t.hid(e).into()).child(report(cx))))
                     .when_some(self.notice.as_ref(), |d, n| d.child(self.banner(n.bad, n.text.clone())))
+                    .children(live.map(|text| self.banner(true, text.into())))
+                    .when(self.settings, |d| d.child(self.settings_page(cx)))
+                    .when(custom, |d| d.child(self.tabs(cx)))
+                    .when(custom && self.tab == Tab::Library, |d| d.child(self.library(cx)))
+                    .when(custom && self.tab == Tab::Places, |d| d.child(self.places_page(cx)))
+                    .when(custom && self.tab == Tab::Edit && self.preset().is_none(), |d| d.child(self.no_preset()))
                     .when(usable, |d| d.child(self.strip(&s)))
-                    .when(self.target == Target::Ram, |d| d.child(self.ram_pane(cx)))
+                    .when(self.target == Target::Ram && !self.settings, |d| d.child(self.ram_pane(cx)))
+                    .when_some(self.preset().filter(|_| custom && usable), |d, p| d.child(self.preset_bar(p, cx)).child(self.shows_pane(p, cx)))
                     .when(usable, |d| {
-                        d.child(self.effects_pane(&s, cx)).when(s.effect != Effect::Off, |d| {
+                        d.when(!custom, |d| d.child(self.effects_pane(&s, cx))).when(s.effect != Effect::Off, |d| {
                             d.child(
                                 h_flex().items_stretch().gap_3().child(self.colors_pane(&s, cx)).child(self.tuning_pane(&s, cx)),
                             )

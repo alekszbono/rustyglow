@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use gpui_kit::component::theme::{Theme, ThemeMode};
+use glow_core::model::Rgb;
+use glow_core::store::View;
 use gpui_kit::*;
 use serde_json::Value;
 
@@ -14,6 +16,21 @@ pub enum Material {
     MicaAlt,
     Acrylic,
     Solid,
+}
+
+impl Material {
+    /// As rustyfiles writes them.
+    pub const ALL: [(&'static str, Material); 5] = [
+        ("glass", Material::Glass),
+        ("mica", Material::Mica),
+        ("mica_alt", Material::MicaAlt),
+        ("acrylic", Material::Acrylic),
+        ("solid", Material::Solid),
+    ];
+
+    fn of(name: &str) -> Option<Material> {
+        Self::ALL.iter().find(|(n, _)| *n == name).map(|(_, m)| *m)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +56,9 @@ pub struct Look {
     pub pressed: Hsla,
     pub selection: Hsla,
     pub danger: Hsla,
+    /// The panes' corners.
+    pub round: f32,
+    pub compact: bool,
 }
 
 /// `#RRGGBB` or `#RRGGBBAA`.
@@ -50,6 +70,16 @@ fn color(s: &str) -> Option<Hsla> {
         8 => Some(rgba(v).into()),
         _ => None,
     }
+}
+
+pub fn solid(c: Rgb) -> Hsla {
+    rgb((u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b)).into()
+}
+
+pub fn plain_rgb(c: Hsla) -> Rgb {
+    let c = c.to_rgb();
+    let f = |x: f32| (x.clamp(0., 1.) * 255.).round() as u8;
+    Rgb::new(f(c.r), f(c.g), f(c.b))
 }
 
 impl Look {
@@ -77,6 +107,8 @@ impl Look {
             pressed: c(0xFFFFFF1A, 0x00000012),
             selection: c(0xFFFFFF16, 0x0000000F),
             danger: c(0xFF99A4FF, 0xC42B1CFF),
+            round: 18.,
+            compact: false,
         }
     }
 
@@ -94,13 +126,7 @@ impl Look {
         l.language = text("language").map(str::to_owned);
         l.font = text("font").map(str::to_owned);
         l.text_percent = v.get("text_percent").and_then(Value::as_f64).unwrap_or(100.).clamp(80., 140.) as f32;
-        l.material = match text("material") {
-            Some("glass") => Material::Glass,
-            Some("mica_alt") => Material::MicaAlt,
-            Some("acrylic") => Material::Acrylic,
-            Some("solid") => Material::Solid,
-            _ => Material::Mica,
-        };
+        l.material = text("material").and_then(Material::of).unwrap_or(Material::Mica);
         for (i, k) in ["frost", "tint", "refraction", "saturation", "surface"].into_iter().enumerate() {
             if let Some(n) = v.get("glass").and_then(|g| g.get(k)).and_then(Value::as_f64) {
                 l.glass[i] = (n as f32).clamp(0., 100.);
@@ -130,6 +156,46 @@ impl Look {
             l.accent = c;
         }
         Some(l)
+    }
+
+    /// What the user chose in rustyglow's own settings, over what rustyfiles or Windows says.
+    pub fn with(mut self, v: &View) -> Look {
+        if let Some(theme) = v.theme.as_deref() {
+            let dark = theme != "light";
+            if dark != self.dark {
+                // the colours were made for the other theme; the rest stays
+                self = Look {
+                    language: self.language,
+                    font: self.font,
+                    text_percent: self.text_percent,
+                    material: self.material,
+                    glass: self.glass,
+                    accent: self.accent,
+                    accent_text: self.accent_text,
+                    ..Look::plain(dark)
+                };
+            }
+            self.black = theme == "black";
+        }
+        if let Some(c) = v.accent {
+            self.accent = solid(c);
+            let light = 0.299 * f32::from(c.r) + 0.587 * f32::from(c.g) + 0.114 * f32::from(c.b);
+            self.accent_text = if light > 140. { black().opacity(0.9) } else { white() };
+        }
+        if let Some(m) = v.material.as_deref().and_then(Material::of) {
+            self.material = m;
+        }
+        if let Some(g) = v.glass {
+            self.glass = g.map(|n| f32::from(n.min(100)));
+        }
+        if let Some(p) = v.text_percent {
+            self.text_percent = f32::from(p).clamp(80., 140.);
+        }
+        if let Some(r) = v.round {
+            self.round = f32::from(r.min(28));
+        }
+        self.compact = v.compact;
+        self
     }
 
     /// The washes over running glass, at rustyfiles' "surface" strength.
@@ -239,5 +305,26 @@ mod tests {
     fn a_broken_file_is_no_look() {
         assert!(Look::parse("{", true).is_none());
         assert!(Look::parse("{}", true).unwrap().dark);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_users_own_choices_win_and_the_rest_is_followed() {
+        let file = r##"{"theme":"dark","font":"Hack","material":"glass","glass":{"frost":52},"accent":"#FF6666","colors":{"text":"#FF0000"}}"##;
+        let base = Look::parse(file, true).unwrap();
+        assert_eq!(base.clone().with(&View::default()), base);
+        let v = View {
+            theme: Some("light".into()),
+            accent: Some(Rgb::new(0, 0, 160)),
+            material: Some("solid".into()),
+            text_percent: Some(125),
+            round: Some(4),
+            ..View::default()
+        };
+        let l = base.clone().with(&v);
+        assert_eq!((l.dark, l.material, l.text_percent, l.round), (false, Material::Solid, 125., 4.));
+        assert_eq!((l.font.as_deref(), l.glass[0]), (Some("Hack"), 52.));
+        // the file's red text was for its dark theme
+        assert_eq!((l.text, l.accent_text), (Look::plain(false).text, white()));
+        assert!(base.with(&View { theme: Some("black".into()), ..View::default() }).black);
     }
 }

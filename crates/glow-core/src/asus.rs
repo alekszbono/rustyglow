@@ -7,7 +7,7 @@
 use crate::board::Controller;
 use crate::hid::{Hid, HidError};
 use crate::lights::{Kind, Light, Maker, Part};
-use crate::model::{Effect, MAX_BRIGHTNESS, Setting};
+use crate::model::{Effect, MAX_BRIGHTNESS, Rgb, Setting};
 
 pub const IDS: [u16; 5] = [0x18F3, 0x1939, 0x19AF, 0x1AA6, 0x1BED];
 
@@ -64,6 +64,8 @@ pub struct Asus<H> {
     dev: H,
     channels: Vec<Channel>,
     ready: bool,
+    /// The lights that are drawn on.
+    drawn: Vec<bool>,
 }
 
 impl<H: Hid> Asus<H> {
@@ -80,7 +82,20 @@ impl<H: Hid> Asus<H> {
             }
         }
         let channels = channels(&table[4..], &told, &firmware)?;
-        Some(Asus { dev, channels, ready: false })
+        Some(Asus { dev, channels, ready: false, drawn: Vec::new() })
+    }
+
+    fn get_ready(&mut self) -> Result<(), HidError> {
+        if !self.ready {
+            // the headers' first protocol, the one every strip understands
+            if !self.dev.send(&[0xEC, 0x52, 0x53, 0x00, 0x01]) {
+                return Err(HidError::Failed);
+            }
+            self.dev.receive(100);
+            self.dev.pause(50);
+            self.ready = true;
+        }
+        Ok(())
     }
 
     fn show(&self, c: Channel, s: &Setting, when_off: bool) -> bool {
@@ -120,15 +135,8 @@ impl<H: Hid + Send> Controller for Asus<H> {
         if part.lights.len() != self.channels.len() {
             return Err(HidError::Failed);
         }
-        if !self.ready {
-            // the headers' first protocol, the one every strip understands
-            if !self.dev.send(&[0xEC, 0x52, 0x53, 0x00, 0x01]) {
-                return Err(HidError::Failed);
-            }
-            self.dev.receive(100);
-            self.dev.pause(50);
-            self.ready = true;
-        }
+        self.get_ready()?;
+        self.drawn.clear();
         let mut ok = true;
         for (c, l) in self.channels.iter().zip(&part.lights).filter(|(_, l)| l.known) {
             ok &= self.show(*c, &l.setting, false);
@@ -139,6 +147,37 @@ impl<H: Hid + Send> Controller for Asus<H> {
         if save {
             ok &= self.dev.send(&[0xEC, 0x3F, 0x55]);
         }
+        if ok { Ok(()) } else { Err(HidError::Failed) }
+    }
+
+    /// Effect 0xFF shows what 0x40 brings, twenty LEDs at a time.
+    fn draw(&mut self, part: &Part, picture: &[Option<Vec<Rgb>>]) -> Result<(), HidError> {
+        if part.lights.len() != self.channels.len() || picture.len() != self.channels.len() {
+            return Err(HidError::Failed);
+        }
+        self.get_ready()?;
+        let now: Vec<bool> = picture.iter().map(Option::is_some).collect();
+        let begin = self.drawn != now;
+        let first = self.channels.iter().find(|c| c.kind == Kind::Argb).map_or(0, |c| c.first);
+        let mut ok = true;
+        for (c, colors) in self.channels.iter().zip(picture) {
+            let Some(colors) = colors.as_ref().filter(|c| !c.is_empty()) else { continue };
+            if begin {
+                ok &= self.dev.send(&[0xEC, 0x35, c.effect, 0, 0, 0xFF]);
+            }
+            let (area, colors) = match c.kind {
+                Kind::Argb => (c.first - first, &colors[..colors.len().min(120)]),
+                _ => (4, &vec![colors[0]; c.leds.into()][..]),
+            };
+            let packets = colors.chunks(20).enumerate();
+            let last = packets.len() - 1;
+            for (i, leds) in packets {
+                let mut r = vec![0xEC, 0x40, area | if i == last { 0x80 } else { 0 }, (i * 20) as u8, leds.len() as u8];
+                r.extend(leds.iter().flat_map(|c| [c.r, c.g, c.b]));
+                ok &= self.dev.send(&r);
+            }
+        }
+        self.drawn = if ok { now } else { Vec::new() };
         if ok { Ok(()) } else { Err(HidError::Failed) }
     }
 }
@@ -181,6 +220,24 @@ mod tests {
         assert_eq!(part.lights.iter().map(|l| &*l.name).collect::<Vec<_>>(), ["Board + RGB", "ARGB 1", "ARGB 2"]);
         assert!(part.lights.iter().all(|l| !l.known));
         assert!(c.dev.sent.borrow().iter().all(|r| matches!(r[1], 0xB0 | 0x82 | 0x31 | 0xB1)));
+    }
+
+    #[test]
+    fn a_header_is_drawn_on_twenty_leds_at_a_time() {
+        let mut c = Asus::open(board()).unwrap();
+        let part = c.read().unwrap();
+        c.dev.sent.borrow_mut().clear();
+        let picture = [Some(vec![Rgb::new(5, 6, 7)]), None, Some(vec![Rgb::new(1, 2, 3); 30])];
+        c.draw(&part, &picture).unwrap();
+        let first = c.dev.sent.borrow_mut().split_off(1);
+        assert_eq!(first[0], [0xEC, 0x35, 0, 0, 0, 0xFF]);
+        assert_eq!(first[1], [0xEC, 0x40, 0x84, 0, 3, 5, 6, 7, 5, 6, 7, 5, 6, 7]);
+        assert_eq!(first[2], [0xEC, 0x35, 2, 0, 0, 0xFF]);
+        assert_eq!((&first[3][..6], first[3].len()), (&[0xEC, 0x40, 0x01, 0, 20, 1][..], 65));
+        assert_eq!((&first[4][..5], first.len()), (&[0xEC, 0x40, 0x81, 20, 10][..], 5));
+        c.draw(&part, &picture).unwrap();
+        // no hand-over the second time
+        assert_eq!(c.dev.sent.borrow().len(), 1 + 3);
     }
 
     #[test]

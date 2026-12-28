@@ -14,6 +14,13 @@ use crate::model::{Effect, MAX_BRIGHTNESS, MAX_SPEED, Rgb, Setting};
 pub const REPORT_ID: u8 = 0x50;
 pub const REPORT_LEN: usize = 290;
 
+/// One light's LEDs: `0x51, 9, area, number, 0, 0, LED count`, then red, green and blue for each.
+const DRAW_ID: u8 = 0x51;
+const DRAW_LEDS: usize = 240;
+const DRAW_LEN: usize = 7 + 3 * DRAW_LEDS;
+/// The effect byte of a light that shows what 0x51 brings.
+const DRAWN: u8 = 0x09;
+
 const ROW: usize = 16;
 const ROWS: usize = 18;
 const ALL_ROW: usize = 17;
@@ -62,6 +69,18 @@ impl Zone {
     /// Each LED has its own colour, and their number is the user's to say.
     pub fn addressable(self) -> bool {
         matches!(self.kind(), Kind::Argb | Kind::Fan)
+    }
+
+    /// Area and number in a 0x51 report. The board's own lights differ from model to model and are left alone.
+    fn drawn_as(self) -> Option<(u8, u8)> {
+        match self {
+            Zone::Jargb1 => Some((4, 0)),
+            Zone::Jargb2 => Some((4, 1)),
+            Zone::Jargb3 => Some((4, 2)),
+            Zone::EzConn => Some((8, 0)),
+            Zone::Jrgb1 => Some((2, 0)),
+            Zone::Jrgb2 | Zone::Board(_) => None,
+        }
     }
 
     pub fn name(self) -> String {
@@ -182,6 +201,18 @@ impl Frame {
         self.put(ALL_ROW, s, true);
     }
 
+    /// Hands a light over to 0x51 reports. Its colours stay in the row, unused.
+    fn hand_over(&mut self, zone: Zone) {
+        let own = if zone.addressable() { 0 } else { SYNC };
+        let row = self.row_mut(zone.row());
+        row[0] = DRAWN;
+        row[14] = own | (MAX_BRIGHTNESS << 2) | 1;
+    }
+
+    fn is_drawn(&self, zone: Zone) -> bool {
+        zone.drawn_as().is_some() && self.row(zone.row())[0] == DRAWN
+    }
+
     pub fn in_step(&self) -> bool {
         self.zones().iter().all(|z| self.row(z.row())[14] & SYNC != 0)
     }
@@ -210,7 +241,8 @@ impl Frame {
             kind: z.kind(),
             leds: z.addressable().then(|| self.led_count(z)),
             setting: self.get(z),
-            known: true,
+            // left behind by a program that drew on it and is gone
+            known: !self.is_drawn(z),
             effects: Effect::ALL.to_vec(),
         };
         Part {
@@ -234,12 +266,12 @@ impl Frame {
         }
         let was = f.part();
         if part.together {
-            if !was.together || was.lights.iter().zip(&part.lights).any(|(a, b)| a.setting != b.setting) {
+            if !was.together || was.lights.iter().zip(&part.lights).any(|(a, b)| !a.known || a.setting != b.setting) {
                 f.set_all(&part.lights.first()?.setting);
             }
         } else {
             for ((z, a), b) in zones.iter().zip(&was.lights).zip(&part.lights) {
-                if was.together || a.setting != b.setting {
+                if b.known && (was.together || !a.known || a.setting != b.setting) {
                     f.set(*z, &b.setting);
                 }
             }
@@ -256,13 +288,15 @@ impl Frame {
 pub struct Msi<H> {
     dev: H,
     switch_checked: bool,
+    /// The last picture of each light, while the lights are drawn on.
+    drawn: Option<Vec<Option<Vec<Rgb>>>>,
 }
 
 impl<H: Hid> Msi<H> {
     pub fn open(dev: H) -> Option<Msi<H>> {
         // the older families answer 0x52 and this one does not
         (dev.feature(crate::msi_older::REPORT_ID).is_none_or(|r| r.len() < 100) && Frame::from_report(&dev.feature(REPORT_ID)?).is_some())
-            .then_some(Msi { dev, switch_checked: false })
+            .then_some(Msi { dev, switch_checked: false, drawn: None })
     }
 
     fn state(&self) -> Result<Frame, HidError> {
@@ -270,7 +304,10 @@ impl<H: Hid> Msi<H> {
     }
 
     /// The controller has one switch for all its lights. If it is off, no state would show.
-    fn lights_on(&self) {
+    fn lights_on(&mut self) {
+        if std::mem::replace(&mut self.switch_checked, true) {
+            return;
+        }
         let mut ask = [0u8; 64];
         ask[..2].copy_from_slice(&[0x01, 0xBA]);
         if self.dev.ask(&ask, |a| a.len() > 6 && a[1] == 0x5A).is_some_and(|a| a[6] == 0) {
@@ -290,10 +327,8 @@ impl<H: Hid + Send> Controller for Msi<H> {
 
     fn write(&mut self, part: &Part, save: bool) -> Result<(), HidError> {
         let frame = Frame::of(part).ok_or(HidError::Failed)?;
-        if !self.switch_checked {
-            self.switch_checked = true;
-            self.lights_on();
-        }
+        self.lights_on();
+        self.drawn = None;
         if !self.dev.set_feature(&frame.report(save)) {
             return Err(HidError::Failed);
         }
@@ -302,6 +337,42 @@ impl<H: Hid + Send> Controller for Msi<H> {
             if self.state()? != frame {
                 return Err(HidError::Overwritten);
             }
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, part: &Part, picture: &[Option<Vec<Rgb>>]) -> Result<(), HidError> {
+        let mut frame = Frame::of(part).ok_or(HidError::Failed)?;
+        let zones = frame.zones();
+        let same_lights = |d: &Vec<Option<Vec<Rgb>>>| d.iter().map(Option::is_some).eq(picture.iter().map(Option::is_some));
+        if !self.drawn.as_ref().is_some_and(same_lights) {
+            self.lights_on();
+            for (z, _) in zones.iter().zip(picture).filter(|(z, p)| p.is_some() && z.drawn_as().is_some()) {
+                frame.hand_over(*z);
+            }
+            if !self.dev.set_feature(&frame.report(false)) {
+                return Err(HidError::Failed);
+            }
+            self.dev.pause(20);
+            self.drawn = Some(picture.iter().map(|p| p.as_ref().map(|_| Vec::new())).collect());
+        }
+        let drawn = self.drawn.as_mut().expect("set above");
+        for ((z, new), old) in zones.iter().zip(picture).zip(drawn) {
+            let (Some((area, number)), Some(colors)) = (z.drawn_as(), new) else { continue };
+            if old.as_ref() == Some(colors) {
+                continue;
+            }
+            let n = colors.len().min(DRAW_LEDS);
+            let mut r = [0u8; DRAW_LEN];
+            r[..7].copy_from_slice(&[DRAW_ID, 9, area, number, 0, 0, n as u8]);
+            for (to, c) in r[7..].chunks_exact_mut(3).zip(colors) {
+                to.copy_from_slice(&[c.r, c.g, c.b]);
+            }
+            if !self.dev.set_feature(&r) {
+                self.drawn = None;
+                return Err(HidError::Failed);
+            }
+            *old = Some(colors.clone());
         }
         Ok(())
     }
@@ -428,6 +499,37 @@ mod tests {
         lights.set_all(&Setting { effect: Effect::Fire, ..Setting::default() });
         assert_ne!(Frame::of(&lights.parts[0]).unwrap(), f);
         assert_eq!(Frame::of(&part).unwrap(), f);
+    }
+
+    #[test]
+    fn drawing_saves_nothing_and_the_look_comes_back() {
+        use crate::hid::fake::Fake;
+        let state = dump()[..REPORT_LEN].to_vec();
+        let mut c = Msi::open(Fake::with_feature(state.clone())).unwrap();
+        let part = c.read().unwrap();
+        let names: Vec<&str> = part.lights.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names[..2], ["JRGB1", "JARGB1"]);
+        let mut picture = vec![None; part.lights.len()];
+        picture[1] = Some(vec![Rgb::new(1, 2, 3); 30]);
+        c.draw(&part, &picture).unwrap();
+        c.draw(&part, &picture).unwrap();
+        let sent = c.dev.sent.borrow().clone();
+        let features: Vec<_> = sent.iter().filter(|r| r.len() > 64).collect();
+        // the hand-over and one picture: the second picture was the same
+        assert_eq!(features.len(), 2);
+        assert_eq!((features[0][1], features[0][1 + 9 * ROW], features[0][REPORT_LEN - 1]), (DRAWN, 2, 0));
+        assert_eq!(features[1][..13], [0x51, 9, 4, 0, 0, 0, 30, 1, 2, 3, 1, 2, 3]);
+
+        // a new start finds the light drawn on and does not take that for a look
+        let mut again = Msi::open(Fake::with_feature(features[0].clone())).unwrap();
+        let mut lights = crate::lights::Lights { parts: vec![again.read().unwrap()] };
+        assert!(!lights.parts[0].lights[1].known && lights.parts[0].lights[0].known);
+        lights.remember(&crate::lights::Lights { parts: vec![part.clone()] });
+        again.write(&lights.parts[0], false).unwrap();
+        assert_eq!(again.read().unwrap().lights, part.lights);
+
+        c.write(&part, false).unwrap();
+        assert_eq!(c.state().unwrap().report(false)[..], state[..]);
     }
 
     #[test]

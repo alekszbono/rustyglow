@@ -6,7 +6,25 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::lights::Lights;
-use crate::model::Setting;
+use crate::model::{Rgb, Setting};
+use crate::presets::Panel;
+
+/// How the user wants the window. What is `None` is as rustyfiles has it, or Windows without rustyfiles.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct View {
+    /// `light`, `dark` or `black`.
+    pub theme: Option<String>,
+    pub accent: Option<Rgb>,
+    /// `glass`, `mica`, `mica_alt`, `acrylic` or `solid`.
+    pub material: Option<String>,
+    /// Frost, tint, refraction, saturation, surface: 0 to 100.
+    pub glass: Option<[u8; 5]>,
+    pub text_percent: Option<u8>,
+    /// The panes' corners in pixels.
+    pub round: Option<u8>,
+    pub compact: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -20,8 +38,14 @@ pub struct State {
     pub lights: Option<Lights>,
     /// The user has answered whether the memory driver may be installed.
     pub asked: bool,
-    /// The window's language, when it was chosen in the window: `en` or `hu`.
+    /// The window's language, when it was chosen in the window: `en`, `hu` or `tr`.
     pub lang: Option<String>,
+    pub view: View,
+    pub panel: Panel,
+    /// The preset whose live effect plays.
+    pub playing: Option<u64>,
+    /// Play on without the window.
+    pub keep_playing: bool,
 }
 
 impl State {
@@ -55,7 +79,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rustyglow-test-{}", std::process::id()));
         let path = dir.join("state.json");
         assert_eq!(State::load(&path), State::default());
-        let s = State { ram_on: true, ram: Some(Setting::default()), restore: true, lights: Some(Lights::default()), asked: true, lang: Some("hu".into()) };
+        let s = State { ram_on: true, ram: Some(Setting::default()), restore: true, lights: Some(Lights::default()), asked: true, lang: Some("hu".into()), playing: Some(3), keep_playing: true, ..State::default() };
         s.save(&path).unwrap();
         assert_eq!(State::load(&path), s);
         for broken in ["{", "[]", r#"{"ram_on":3}"#] {
@@ -64,6 +88,9 @@ mod tests {
         }
         std::fs::write(&path, r##"{"ram":{"effect":"static","colors":["#000000"],"brightness":99,"speed":0,"rainbow":false}}"##).unwrap();
         assert_eq!(State::load(&path).ram, None);
+        // a file of version 0.1.0
+        std::fs::write(&path, r#"{"ram_on":true,"ram":null,"restore":false,"lights":null,"asked":true,"lang":"en"}"#).unwrap();
+        assert_eq!(State::load(&path), State { ram_on: true, asked: true, lang: Some("en".into()), ..State::default() });
         let _ = std::fs::remove_dir_all(dir);
     }
 }

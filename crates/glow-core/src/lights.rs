@@ -160,11 +160,16 @@ impl Lights {
             }) else {
                 continue;
             };
+            let mut filled = false;
             for (l, o) in p.lights.iter_mut().zip(&old.lights) {
                 if !l.known && o.known && o.setting.is_valid() {
                     l.setting = o.setting.clone();
                     l.known = true;
+                    filled = true;
                 }
+            }
+            if filled && old.together && p.lights.iter().zip(&old.lights).all(|(l, o)| l.known && l.setting == o.setting) {
+                p.together = true;
             }
         }
     }
@@ -212,9 +217,11 @@ mod tests {
         now.parts[1].lights[0].name = "other".into();
         now.remember(&saved);
         assert!(now.parts[0].lights[0].known && !now.parts[1].lights[0].known);
+        assert!(now.parts[0].together && !now.parts[1].together);
         let mine = Setting { colors: vec![Rgb::new(1, 1, 1)], ..Setting::default() };
         now.set(LightId { part: 0, light: 0 }, &mine);
         now.remember(&saved);
         assert_eq!(now.parts[0].lights[0].setting, mine);
+        assert!(!now.parts[0].together);
     }
 }

@@ -1,6 +1,6 @@
 //! What the lights will do, drawn on screen: an approximation of the controller's own effects, one LED at a time.
 
-use glow_core::model::{Effect, MAX_BRIGHTNESS, Rgb, Setting};
+use crate::model::{Effect, MAX_BRIGHTNESS, Rgb, Setting};
 
 /// Hue in degrees, saturation and value 0 to 1.
 pub fn hsv(h: f32, s: f32, v: f32) -> Rgb {
@@ -27,17 +27,17 @@ pub fn to_hsv(c: Rgb) -> (f32, f32, f32) {
     (h, if max == 0. { 0. } else { d / max }, max)
 }
 
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let f = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     Rgb::new(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
 }
 
-fn scale(c: Rgb, k: f32) -> Rgb {
+pub fn scale(c: Rgb, k: f32) -> Rgb {
     mix(Rgb::default(), c, k.clamp(0., 1.))
 }
 
 /// The colour at `p` (0 to 1, round and round) along the user's colours or the rainbow.
-fn along(s: &Setting, p: f32) -> Rgb {
+pub fn along(s: &Setting, p: f32) -> Rgb {
     let p = p.rem_euclid(1.);
     if s.uses_rainbow() {
         return hsv(p * 360., 1., 1.);
@@ -49,7 +49,7 @@ fn along(s: &Setting, p: f32) -> Rgb {
 }
 
 /// A number from 0 to 1 that looks random and is the same every time.
-fn noise(a: u32, b: u32) -> f32 {
+pub fn noise(a: u32, b: u32) -> f32 {
     let mut x = a.wrapping_mul(0x9E37_79B9) ^ b.wrapping_mul(0x85EB_CA6B);
     x = (x ^ (x >> 15)).wrapping_mul(0xC2B2_AE35);
     f32::from((x >> 16) as u16) / 65535.

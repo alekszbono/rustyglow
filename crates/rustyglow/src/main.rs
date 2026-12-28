@@ -4,7 +4,8 @@ mod app;
 mod glass;
 mod hardware;
 mod look;
-mod preview;
+mod page;
+mod player;
 mod signin;
 mod text;
 mod view;
@@ -21,9 +22,13 @@ fn main() {
     if args.iter().any(|a| a == "--restore") {
         return hardware::restore(&state_path);
     }
+    if args.iter().any(|a| a == "--play") {
+        return player::run(&state_path);
+    }
     // rustyfiles runs this just before it removes the add-on
     if args.iter().any(|a| a == "--uninstall") {
         signin::set(false);
+        player::stop_other();
         let installed = glow_core::sys::helper_dir().is_some_and(|d| d.exists());
         let ok = !installed || hardware::elevated("uninstall") == hardware::Outcome::Done;
         if ok && let Some(dir) = glow_core::sys::config_dir() {
@@ -37,6 +42,7 @@ fn main() {
     if signin::show_running() {
         return;
     }
+    player::stop_other();
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let lang = value("--lang").filter(|l| l != "system");
     let theme = value("--theme");
@@ -46,7 +52,7 @@ fn main() {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let base = TitleBar::window_options();
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(940.), px(680.)), cx))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1000.), px(740.)), cx))),
             window_min_size: Some(size(px(780.), px(560.))),
             titlebar: base.titlebar.map(|t| TitlebarOptions { title: Some(NAME.into()), ..t }),
             ..base

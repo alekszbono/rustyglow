@@ -1905,7 +1905,7 @@ dependencies = [
 
 [[package]]
 name = "glow-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5769,7 +5769,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rustyglow"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
  "futures",
@@ -5785,7 +5785,7 @@ dependencies = [
 
 [[package]]
 name = "rustyglow-ram"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
  "glow-core",

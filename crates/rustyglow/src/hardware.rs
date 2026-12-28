@@ -47,6 +47,11 @@ impl Hardware {
         self.with(|b| b.write(lights, save))
     }
 
+    /// Draws one picture of a live effect. `Ok(false)`: it was told to stop, and nothing was drawn.
+    pub fn draw(&self, lights: &Lights, picture: &[(LightId, Vec<Rgb>)], stop: impl Fn() -> bool) -> Result<bool, HidError> {
+        self.with(|b| if stop() { Ok(false) } else { b.draw(lights, picture).map(|()| true) })
+    }
+
     /// Blinks one light white, so it can be found in the case. Nothing is saved. A light whose look the controller cannot
     /// tell stays white: there is nothing known to put back.
     pub fn blink(&self, lights: &Lights, id: LightId) -> Result<(), HidError> {
@@ -187,5 +192,8 @@ pub fn restore(state_path: &Path) {
     }
     if let Some(ram) = state.ram.filter(|_| state.ram_on) {
         let _ = ram_send(&ram, false);
+    }
+    if state.keep_playing {
+        crate::player::run(state_path);
     }
 }

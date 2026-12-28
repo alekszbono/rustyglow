@@ -4,7 +4,8 @@
 //! to it but questions.
 
 use crate::hid::{self, Device, HidError};
-use crate::lights::{Lights, Part};
+use crate::lights::{LightId, Lights, Part};
+use crate::model::{Effect, MAX_BRIGHTNESS, Rgb, Setting};
 use crate::{asrock, asus, gigabyte, msi, msi_older};
 
 pub trait Controller: Send {
@@ -12,6 +13,19 @@ pub trait Controller: Send {
     fn read(&mut self) -> Result<Part, HidError>;
     /// Shows a state, and with `save` asks the controller to keep it without power.
     fn write(&mut self, part: &Part, save: bool) -> Result<(), HidError>;
+    /// Draws one picture of a live effect: for each light its LEDs, or `None` for a light that keeps its look. Nothing is
+    /// saved, and the next `write` ends it. A controller that cannot take single LEDs shows one colour a light.
+    fn draw(&mut self, part: &Part, picture: &[Option<Vec<Rgb>>]) -> Result<(), HidError> {
+        let mut p = part.clone();
+        p.together = false;
+        for (l, colors) in p.lights.iter_mut().zip(picture) {
+            if let Some(c) = colors.as_ref().and_then(|c| c.first()) {
+                let steady = Setting { effect: Effect::Static, colors: vec![*c], brightness: MAX_BRIGHTNESS, speed: 1, rainbow: false };
+                (l.setting, l.known) = (steady, true);
+            }
+        }
+        self.write(&p, false)
+    }
 }
 
 pub const MSI: u16 = 0x1462;
@@ -88,6 +102,28 @@ impl Boards {
                 *sent = None;
                 c.write(p, save)?;
                 *sent = Some(p.clone());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Boards {
+    /// One picture of a live effect. `lights` are the looks underneath, for the lights that are not in it.
+    pub fn draw(&mut self, lights: &Lights, picture: &[(LightId, Vec<Rgb>)]) -> Result<(), HidError> {
+        if lights.parts.len() != self.found.len() {
+            return Err(HidError::Failed);
+        }
+        for (part, ((c, sent), p)) in self.found.iter_mut().zip(&mut self.sent).zip(&lights.parts).enumerate() {
+            let mut all = vec![None; p.lights.len()];
+            for (id, colors) in picture.iter().filter(|(id, _)| id.part == part) {
+                if let Some(slot) = all.get_mut(id.light) {
+                    *slot = Some(colors.clone());
+                }
+            }
+            if all.iter().any(Option::is_some) {
+                *sent = None;
+                c.draw(p, &all)?;
             }
         }
         Ok(())
