@@ -1,0 +1,30 @@
+[package]
+name = "rustyglow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "RGB lighting for MSI motherboards and ENE memory that stays when the program closes: a rustyfiles add-on"
+
+[dependencies]
+glow-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# exactly the kit the pinned GPUI fork is made for: 1.1 needs another GPUI
+gpui-kit = "=1.0.0"
+raw-window-handle = "0.6"
+futures = "0.3"
+log = "0.4"
+# HyperGlass: rustyfiles' live glass engine
+rf-glass = { git = "https://github.com/gelenmedya/rustyfiles", rev = "fc23e84318373ce685a0fcde589f24454ef63ece" }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3"
