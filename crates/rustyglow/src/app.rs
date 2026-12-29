@@ -291,7 +291,11 @@ impl App {
         }).with(&self.state.view);
         let code = self.state.lang.clone().or_else(|| self.lang_arg.clone()).or_else(|| self.base.language.clone());
         self.lang = Lang::of(&code.or_else(Lang::of_system).unwrap_or_default());
-        let (find, title) = (self.lang.t("Search presets", "Preset keresése", "Ön ayar ara"), self.panel_word());
+        // Use a Korean-capable Windows font unless the host chose a custom font.
+        if self.lang == Lang::Ko && self.base.font.as_deref().is_none_or(|font| font == "Segoe UI Variable Text") {
+            self.base.font = Some("Malgun Gothic".into());
+        }
+        let (find, title) = (self.lang.t("Search presets", "Preset keresése", "Ön ayar ara", "프리셋 검색"), self.panel_word());
         self.find.update(cx, |i, cx| i.set_placeholder(find, window, cx));
         self.title.update(cx, |i, cx| i.set_placeholder(title, window, cx));
         if !self.accent.focus_handle(cx).is_focused(window) {
@@ -812,9 +816,9 @@ impl App {
             if this.notice.is_none() {
                 let forgets = this.lights.as_ref().is_some_and(|l| l.parts.iter().any(|p| !p.saves));
                 let text = if forgets && !this.state.restore {
-                    this.lang.t("Saved. This controller may forget it without power: then turn on “Restore at sign-in”.", "Elmentve. Ez a vezérlő áram nélkül elfelejtheti: akkor kapcsold be a „Betöltés belépéskor” opciót.", "Kaydedildi. Bu denetleyici elektriksiz kalınca unutabilir: o zaman “Oturum açılışında geri yükle” seçeneğini açın.")
+                    this.lang.t("Saved. This controller may forget it without power: then turn on “Restore at sign-in”.", "Elmentve. Ez a vezérlő áram nélkül elfelejtheti: akkor kapcsold be a „Betöltés belépéskor” opciót.", "Kaydedildi. Bu denetleyici elektriksiz kalınca unutabilir: o zaman “Oturum açılışında geri yükle” seçeneğini açın.", "저장했습니다. 전원이 차단되면 이 컨트롤러의 설정이 초기화될 수 있습니다. 이 경우 \"로그인 시 복원\"을 켜세요.")
                 } else {
-                    this.lang.t("Saved in the hardware. You can close the window.", "Elmentve a hardverbe. Bezárhatod az ablakot.", "Donanıma kaydedildi. Pencereyi kapatabilirsiniz.")
+                    this.lang.t("Saved in the hardware. You can close the window.", "Elmentve a hardverbe. Bezárhatod az ablakot.", "Donanıma kaydedildi. Pencereyi kapatabilirsiniz.", "하드웨어에 저장했습니다. 창을 닫아도 됩니다.")
                 };
                 this.notice = Some(Notice { bad: false, text: text.into() });
             }
@@ -824,7 +828,7 @@ impl App {
     fn store(&mut self) {
         self.unstored = false;
         if self.state.save(&self.state_path).is_err() {
-            self.fail(self.lang.t("The settings file could not be written.", "A beállításfájl nem írható.", "Ayar dosyası yazılamadı."));
+            self.fail(self.lang.t("The settings file could not be written.", "A beállításfájl nem írható.", "Ayar dosyası yazılamadı.", "설정 파일을 저장할 수 없습니다."));
         }
     }
 
@@ -843,7 +847,7 @@ impl App {
         self.drafts.clear();
         self.notice = None;
         if lost {
-            self.fail(self.lang.t("This controller cannot tell what it showed before, so that look cannot be put back.", "Ez a vezérlő nem árulja el, mit mutatott korábban, ezért azt nem lehet visszaállítani.", "Bu denetleyici önceden ne gösterdiğini söyleyemiyor, bu yüzden o görünüm geri getirilemez."));
+            self.fail(self.lang.t("This controller cannot tell what it showed before, so that look cannot be put back.", "Ez a vezérlő nem árulja el, mit mutatott korábban, ezért azt nem lehet visszaállítani.", "Bu denetleyici önceden ne gösterdiğini söyleyemiyor, bu yüzden o görünüm geri getirilemez.", "이 컨트롤러는 이전 조명 상태를 확인할 수 없어 해당 상태로 복원할 수 없습니다."));
         }
         self.push(window, cx);
         self.show_color(window, cx);
@@ -890,7 +894,7 @@ impl App {
 
     /// The Custom Panel's name when the user gave it none.
     pub fn panel_word(&self) -> &'static str {
-        self.lang.t("Custom Panel", "Egyéni panel", "Özel panel")
+        self.lang.t("Custom Panel", "Egyéni panel", "Özel panel", "사용자 지정 패널")
     }
 
     pub fn preset(&self) -> Option<&Preset> {
@@ -966,8 +970,7 @@ impl App {
             self.fail(self.lang.t(
                 "No light here can show a live effect. Look at “Lights in the case”.",
                 "Itt egyik fény sem tud élő effektet mutatni. Nézd meg a „Fények a házban” részt.",
-                "Buradaki hiçbir ışık canlı efekt gösteremez. “Kasadaki ışıklar” bölümüne bakın.",
-            ));
+                "Buradaki hiçbir ışık canlı efekt gösteremez. “Kasadaki ışıklar” bölümüne bakın.", "실시간 효과를 지원하는 조명이 없습니다. \"케이스 내부 조명\"을 확인하세요."));
             return;
         }
         if self.state.lights.is_none() {
@@ -1038,7 +1041,7 @@ impl App {
 
     /// The + button: what is set now becomes a preset, ready to be named.
     pub fn save_as_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let word = self.lang.t("Preset", "Preset", "Ön ayar");
+        let word = self.lang.t("Preset", "Preset", "Ön ayar", "프리셋");
         let name = self.state.panel.free_name(word);
         let new = match self.preset().filter(|_| self.target == Target::Custom) {
             Some(p) => Preset { from: None, name, shown: true, ..p.clone() },
@@ -1202,10 +1205,10 @@ impl App {
         let l = self.lang;
         match o {
             Outcome::Done => return true,
-            Outcome::Declined => self.fail(l.t("Windows' permission was not given.", "Nem kaptam engedélyt a Windowstól.", "Windows izni verilmedi.")),
-            Outcome::NeedsRestart => self.fail(l.t("The driver is installed. Restart Windows to use it.", "A driver telepítve. Indítsd újra a Windowst a használatához.", "Sürücü yüklendi. Kullanmak için Windows'u yeniden başlatın.")),
-            Outcome::Driver => self.fail(l.t("The PawnIO driver could not be installed.", "A PawnIO driver nem települt.", "PawnIO sürücüsü yüklenemedi.")),
-            Outcome::Failed => self.fail(l.t("The helper program failed.", "A segédprogram hibával leállt.", "Yardımcı program başarısız oldu.")),
+            Outcome::Declined => self.fail(l.t("Windows' permission was not given.", "Nem kaptam engedélyt a Windowstól.", "Windows izni verilmedi.", "Windows에서 권한이 허용되지 않았습니다.")),
+            Outcome::NeedsRestart => self.fail(l.t("The driver is installed. Restart Windows to use it.", "A driver telepítve. Indítsd újra a Windowst a használatához.", "Sürücü yüklendi. Kullanmak için Windows'u yeniden başlatın.", "드라이버를 설치했습니다. 사용하려면 Windows를 다시 시작하세요.")),
+            Outcome::Driver => self.fail(l.t("The PawnIO driver could not be installed.", "A PawnIO driver nem települt.", "PawnIO sürücüsü yüklenemedi.", "PawnIO 드라이버를 설치할 수 없습니다.")),
+            Outcome::Failed => self.fail(l.t("The helper program failed.", "A segédprogram hibával leállt.", "Yardımcı program başarısız oldu.", "도우미 프로그램을 실행하지 못했습니다.")),
         }
         o == Outcome::NeedsRestart
     }
@@ -1225,7 +1228,7 @@ impl App {
     pub fn copy_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         Self::slowly(window, cx, board::report, |this, text, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            let text = this.lang.t("Copied. It holds no serial numbers.", "Vágólapra másolva. Sorozatszám nincs benne.", "Kopyalandı. Seri numarası içermez.");
+            let text = this.lang.t("Copied. It holds no serial numbers.", "Vágólapra másolva. Sorozatszám nincs benne.", "Kopyalandı. Seri numarası içermez.", "복사했습니다. 일련번호는 포함되지 않습니다.");
             this.notice = Some(Notice { bad: false, text: text.into() });
         });
     }

@@ -154,7 +154,7 @@ enum What {
 pub struct Ready {
     pub id: &'static str,
     /// English, Hungarian, Turkish.
-    pub names: [&'static str; 3],
+    pub names: [&'static str; 4],
     pub group: Group,
     /// None: the rainbow.
     colors: &'static [u32],
@@ -186,7 +186,7 @@ impl Ready {
     }
 }
 
-const fn ready(id: &'static str, names: [&'static str; 3], group: Group, colors: &'static [u32], speed: u8, what: What) -> Ready {
+const fn ready(id: &'static str, names: [&'static str; 4], group: Group, colors: &'static [u32], speed: u8, what: What) -> Ready {
     Ready { id, names, group, colors, speed, what }
 }
 
@@ -195,45 +195,45 @@ use What::{Live, Own};
 
 #[rustfmt::skip]
 pub const READY: &[Ready] = &[
-    ready("bass-pulse", ["Bass pulse", "Basszuslüktetés", "Bas vuruşu"], Music, &[0xFF0033, 0x7A00FF], 1, Live(Show::Pulse, 2, false, false)),
-    ready("spectrum", ["Spectrum", "Spektrum", "Spektrum"], Music, &[], 1, Live(Show::Spectrum, 2, false, false)),
-    ready("neon-equalizer", ["Neon equalizer", "Neon hangszínszabályzó", "Neon ekolayzer"], Music, &[0x00F0FF, 0xFF00C8], 1, Live(Show::Spectrum, 2, true, false)),
-    ready("volume-meter", ["Volume meter", "Hangerőmérő", "Ses göstergesi"], Music, &[0x00FF40, 0xFFD000, 0xFF1000], 1, Live(Show::Meter, 2, false, false)),
-    ready("volume-middle", ["Volume from the middle", "Hangerő középről", "Ortadan ses göstergesi"], Music, &[0x00A0FF, 0xFFFFFF], 1, Live(Show::Meter, 2, true, false)),
-    ready("beat-colours", ["Colours on the beat", "Színváltás ütemre", "Ritimle renk değişimi"], Music, &[], 1, Live(Show::Beat, 2, false, false)),
-    ready("beat-meteor", ["Meteor on the beat", "Meteor ütemre", "Ritimle meteor"], Music, &[0x40C8FF, 0xFFFFFF, 0xB040FF], 1, Live(Show::BeatMeteor, 2, false, true)),
-    ready("beat-burst", ["Beat burst", "Ütemrobbanás", "Ritim patlaması"], Music, &[0xFF5000, 0xFFC000], 2, Live(Show::BeatMeteor, 3, true, false)),
-    ready("party", ["Party", "Buli", "Parti"], Music, &[], 1, Live(Show::Party, 2, false, false)),
+    ready("bass-pulse", ["Bass pulse", "Basszuslüktetés", "Bas vuruşu", "저음 펄스"], Music, &[0xFF0033, 0x7A00FF], 1, Live(Show::Pulse, 2, false, false)),
+    ready("spectrum", ["Spectrum", "Spektrum", "Spektrum", "스펙트럼"], Music, &[], 1, Live(Show::Spectrum, 2, false, false)),
+    ready("neon-equalizer", ["Neon equalizer", "Neon hangszínszabályzó", "Neon ekolayzer", "네온 이퀄라이저"], Music, &[0x00F0FF, 0xFF00C8], 1, Live(Show::Spectrum, 2, true, false)),
+    ready("volume-meter", ["Volume meter", "Hangerőmérő", "Ses göstergesi", "볼륨 미터"], Music, &[0x00FF40, 0xFFD000, 0xFF1000], 1, Live(Show::Meter, 2, false, false)),
+    ready("volume-middle", ["Volume from the middle", "Hangerő középről", "Ortadan ses göstergesi", "중앙에서 퍼지는 볼륨"], Music, &[0x00A0FF, 0xFFFFFF], 1, Live(Show::Meter, 2, true, false)),
+    ready("beat-colours", ["Colours on the beat", "Színváltás ütemre", "Ritimle renk değişimi", "박자에 맞춘 색 변화"], Music, &[], 1, Live(Show::Beat, 2, false, false)),
+    ready("beat-meteor", ["Meteor on the beat", "Meteor ütemre", "Ritimle meteor", "박자에 맞춘 유성"], Music, &[0x40C8FF, 0xFFFFFF, 0xB040FF], 1, Live(Show::BeatMeteor, 2, false, true)),
+    ready("beat-burst", ["Beat burst", "Ütemrobbanás", "Ritim patlaması", "박자 폭발"], Music, &[0xFF5000, 0xFFC000], 2, Live(Show::BeatMeteor, 3, true, false)),
+    ready("party", ["Party", "Buli", "Parti", "파티"], Music, &[], 1, Live(Show::Party, 2, false, false)),
 
-    ready("around", ["Around the case", "Körbe a házban", "Kasanın çevresinde"], Moving, &[0x00D0FF, 0xFF0080], 1, Live(Show::Orbit, 2, false, true)),
-    ready("around-rainbow", ["Rainbow around the case", "Szivárvány körbe a házban", "Kasanın çevresinde gökkuşağı"], Moving, &[], 1, Live(Show::Flow, 2, false, true)),
-    ready("meteor", ["Meteor", "Meteor", "Meteor"], Moving, &[0xBFE8FF, 0x3090FF], 1, Live(Show::Meteor, 2, false, true)),
-    ready("meteor-shower", ["Meteor shower", "Meteorzápor", "Meteor yağmuru"], Moving, &[0xFFFFFF, 0x60B0FF, 0x9060FF], 1, Live(Show::Rain, 2, false, false)),
-    ready("scanner", ["Scanner", "Pásztázó", "Tarayıcı"], Moving, &[0xFF0000], 1, Live(Show::Scanner, 2, false, false)),
-    ready("theatre-chase", ["Theatre chase", "Futófény", "Koşan ışıklar"], Moving, &[0xFFB000, 0xFF3000], 1, Live(Show::Chase, 1, false, false)),
-    ready("colour-wipe", ["Colour wipe", "Színtörlés", "Renk süpürme"], Moving, &[0xFF0040, 0x00FF90, 0x2060FF], 1, Live(Show::Wipe, 2, false, true)),
-    ready("ripple", ["Ripple", "Hullámgyűrű", "Dalgacık"], Moving, &[0x00FFC8, 0x0060FF], 1, Live(Show::Ripple, 2, false, false)),
-    ready("synthwave", ["Synthwave", "Synthwave", "Synthwave"], Moving, &[0xFF2E97, 0x8A2BFF, 0x00E5FF], 1, Live(Show::Flow, 1, false, false)),
+    ready("around", ["Around the case", "Körbe a házban", "Kasanın çevresinde", "케이스 순환"], Moving, &[0x00D0FF, 0xFF0080], 1, Live(Show::Orbit, 2, false, true)),
+    ready("around-rainbow", ["Rainbow around the case", "Szivárvány körbe a házban", "Kasanın çevresinde gökkuşağı", "케이스 순환 무지개"], Moving, &[], 1, Live(Show::Flow, 2, false, true)),
+    ready("meteor", ["Meteor", "Meteor", "Meteor", "유성"], Moving, &[0xBFE8FF, 0x3090FF], 1, Live(Show::Meteor, 2, false, true)),
+    ready("meteor-shower", ["Meteor shower", "Meteorzápor", "Meteor yağmuru", "유성우"], Moving, &[0xFFFFFF, 0x60B0FF, 0x9060FF], 1, Live(Show::Rain, 2, false, false)),
+    ready("scanner", ["Scanner", "Pásztázó", "Tarayıcı", "스캐너"], Moving, &[0xFF0000], 1, Live(Show::Scanner, 2, false, false)),
+    ready("theatre-chase", ["Theatre chase", "Futófény", "Koşan ışıklar", "무대 추적 조명"], Moving, &[0xFFB000, 0xFF3000], 1, Live(Show::Chase, 1, false, false)),
+    ready("colour-wipe", ["Colour wipe", "Színtörlés", "Renk süpürme", "색 쓸기"], Moving, &[0xFF0040, 0x00FF90, 0x2060FF], 1, Live(Show::Wipe, 2, false, true)),
+    ready("ripple", ["Ripple", "Hullámgyűrű", "Dalgacık", "잔물결"], Moving, &[0x00FFC8, 0x0060FF], 1, Live(Show::Ripple, 2, false, false)),
+    ready("synthwave", ["Synthwave", "Synthwave", "Synthwave", "신스웨이브"], Moving, &[0xFF2E97, 0x8A2BFF, 0x00E5FF], 1, Live(Show::Flow, 1, false, false)),
 
-    ready("aurora", ["Northern lights", "Sarki fény", "Kuzey ışıkları"], Calm, &[0x00FF88, 0x00C8FF, 0x7A30FF], 0, Live(Show::Aurora, 2, false, false)),
-    ready("plasma", ["Plasma", "Plazma", "Plazma"], Calm, &[], 0, Live(Show::Plasma, 3, false, false)),
-    ready("lava", ["Lava", "Láva", "Lav"], Calm, &[0xFF1800, 0xFF7000, 0x900000], 0, Live(Show::Plasma, 3, false, false)),
-    ready("ocean", ["Ocean", "Óceán", "Okyanus"], Calm, &[0x0030FF, 0x00B4FF, 0x00FFD0], 0, Live(Show::Ocean, 2, false, false)),
-    ready("forest", ["Forest", "Erdő", "Orman"], Calm, &[0x108A20, 0x7ACC20, 0x006050], 0, Live(Show::Ocean, 3, false, false)),
-    ready("fireplace", ["Fireplace", "Kandalló", "Şömine"], Calm, &[0xFF2A00, 0xFF8A00], 1, Live(Show::Fire, 1, false, false)),
-    ready("candle", ["Candle", "Gyertya", "Mum"], Calm, &[0xFF7A18], 1, Live(Show::Candle, 2, false, false)),
-    ready("starry-night", ["Starry night", "Csillagos ég", "Yıldızlı gece"], Calm, &[0xFFFFFF, 0x80B0FF], 0, Live(Show::Stars, 1, false, false)),
-    ready("heartbeat", ["Heartbeat", "Szívverés", "Kalp atışı"], Calm, &[0xFF0028], 1, Live(Show::Heartbeat, 2, false, false)),
-    ready("thunderstorm", ["Thunderstorm", "Zivatar", "Fırtına"], Calm, &[0x1830A0, 0xE8F0FF], 1, Live(Show::Storm, 2, false, false)),
+    ready("aurora", ["Northern lights", "Sarki fény", "Kuzey ışıkları", "오로라"], Calm, &[0x00FF88, 0x00C8FF, 0x7A30FF], 0, Live(Show::Aurora, 2, false, false)),
+    ready("plasma", ["Plasma", "Plazma", "Plazma", "플라스마"], Calm, &[], 0, Live(Show::Plasma, 3, false, false)),
+    ready("lava", ["Lava", "Láva", "Lav", "용암"], Calm, &[0xFF1800, 0xFF7000, 0x900000], 0, Live(Show::Plasma, 3, false, false)),
+    ready("ocean", ["Ocean", "Óceán", "Okyanus", "바다"], Calm, &[0x0030FF, 0x00B4FF, 0x00FFD0], 0, Live(Show::Ocean, 2, false, false)),
+    ready("forest", ["Forest", "Erdő", "Orman", "숲"], Calm, &[0x108A20, 0x7ACC20, 0x006050], 0, Live(Show::Ocean, 3, false, false)),
+    ready("fireplace", ["Fireplace", "Kandalló", "Şömine", "벽난로"], Calm, &[0xFF2A00, 0xFF8A00], 1, Live(Show::Fire, 1, false, false)),
+    ready("candle", ["Candle", "Gyertya", "Mum", "촛불"], Calm, &[0xFF7A18], 1, Live(Show::Candle, 2, false, false)),
+    ready("starry-night", ["Starry night", "Csillagos ég", "Yıldızlı gece", "별이 빛나는 밤"], Calm, &[0xFFFFFF, 0x80B0FF], 0, Live(Show::Stars, 1, false, false)),
+    ready("heartbeat", ["Heartbeat", "Szívverés", "Kalp atışı", "심장 박동"], Calm, &[0xFF0028], 1, Live(Show::Heartbeat, 2, false, false)),
+    ready("thunderstorm", ["Thunderstorm", "Zivatar", "Fırtına", "뇌우"], Calm, &[0x1830A0, 0xE8F0FF], 1, Live(Show::Storm, 2, false, false)),
 
-    ready("hw-red", ["Steady red", "Állandó piros", "Sabit kırmızı"], Hardware, &[0xFF0000], 1, Own(Effect::Static)),
-    ready("hw-white", ["Steady white", "Állandó fehér", "Sabit beyaz"], Hardware, &[0xFFFFFF], 1, Own(Effect::Static)),
-    ready("hw-warm", ["Warm white", "Meleg fehér", "Sıcak beyaz"], Hardware, &[0xFFB060], 1, Own(Effect::Static)),
-    ready("hw-rainbow", ["Rainbow wave", "Szivárványhullám", "Gökkuşağı dalgası"], Hardware, &[], 1, Own(Effect::Wave)),
-    ready("hw-breathing", ["Slow breathing", "Lassú légzés", "Yavaş nefes"], Hardware, &[0x0060FF, 0x00FFC0], 0, Own(Effect::Breathing)),
-    ready("hw-meteor", ["Built-in meteor", "Beépített meteor", "Yerleşik meteor"], Hardware, &[0x40A0FF], 1, Own(Effect::Meteor)),
-    ready("hw-fire", ["Built-in fire", "Beépített tűz", "Yerleşik ateş"], Hardware, &[0xFF3000, 0xFF9000], 1, Own(Effect::Fire)),
-    ready("hw-off", ["Lights off", "Fények ki", "Işıklar kapalı"], Hardware, &[0x000000], 1, Own(Effect::Off)),
+    ready("hw-red", ["Steady red", "Állandó piros", "Sabit kırmızı", "고정 빨강"], Hardware, &[0xFF0000], 1, Own(Effect::Static)),
+    ready("hw-white", ["Steady white", "Állandó fehér", "Sabit beyaz", "고정 흰색"], Hardware, &[0xFFFFFF], 1, Own(Effect::Static)),
+    ready("hw-warm", ["Warm white", "Meleg fehér", "Sıcak beyaz", "따뜻한 흰색"], Hardware, &[0xFFB060], 1, Own(Effect::Static)),
+    ready("hw-rainbow", ["Rainbow wave", "Szivárványhullám", "Gökkuşağı dalgası", "무지개 물결"], Hardware, &[], 1, Own(Effect::Wave)),
+    ready("hw-breathing", ["Slow breathing", "Lassú légzés", "Yavaş nefes", "느린 숨쉬기"], Hardware, &[0x0060FF, 0x00FFC0], 0, Own(Effect::Breathing)),
+    ready("hw-meteor", ["Built-in meteor", "Beépített meteor", "Yerleşik meteor", "내장 유성"], Hardware, &[0x40A0FF], 1, Own(Effect::Meteor)),
+    ready("hw-fire", ["Built-in fire", "Beépített tűz", "Yerleşik ateş", "내장 불꽃"], Hardware, &[0xFF3000, 0xFF9000], 1, Own(Effect::Fire)),
+    ready("hw-off", ["Lights off", "Fények ki", "Işıklar kapalı", "조명 끄기"], Hardware, &[0x000000], 1, Own(Effect::Off)),
 ];
 
 #[cfg(test)]
