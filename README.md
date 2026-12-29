@@ -11,7 +11,7 @@ Gigabyte RGB Fusion or ASRock Polychrome.
 
 When you close the window, nothing keeps running unless you ask for it: there is no service, tray icon or updater. rustyglow
 runs on its own or as a [rustyfiles](https://github.com/gelenmedya/rustyfiles) add-on, where it takes over the file manager's
-glass, colours, font and language. You can change all of these in Settings. The window is in English, Hungarian and Turkish.
+glass, colours, font and language. You can change all of these in Settings. The window is in English, Hungarian, Turkish and Korean.
 
 ## Install
 
@@ -44,7 +44,7 @@ If you don't know which header is which, **Blink to find it** flashes it.
 | Live effects | Colours, brightness, speed, how strongly it reacts to music, the length of the light, its direction, and whether it runs through all headers or starts from the middle |
 | Custom Panel | Which presets are on it and in what order, its name, its place, list or tiles, moving previews |
 | Look | Light, dark or black theme, accent colour, window material (HyperGlass, Mica, Mica Alt, Acrylic, solid), five values for the glass, text size, corners, compact window |
-| Language | English, Hungarian, Turkish |
+| Language | English, Hungarian, Turkish, Korean |
 | With Windows | Restore the lights at sign-in, and keep a live effect playing after the window is closed. Both are off at first |
 
 ![The settings](assets/settings.png)
